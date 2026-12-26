@@ -3,21 +3,30 @@
 # Captures the shared X display (DISPLAY, default :0) with ffmpeg x11grab,
 # encodes VP8 and serves it over WebRTC (signaling on :5801, axum).
 #
-# The pre-built `wechat-webrtc` binary links libvpx.so.6. Debian trixie only
-# ships libvpx7, so libvpx6 is pulled from the bullseye archive and the
-# bullseye repo is removed again afterwards (installed packages stay).
+# Nothing is built inside this image:
+#   - `wechat-webrtc`  is pre-built outside (links libvpx.so.6 -> bullseye).
+#   - `ffmpeg-min`     is a pre-built MINIMAL ffmpeg (x11grab input + rawvideo
+#     output only, no codecs/muxers/hwaccel; 7.7 MB) that only needs the small
+#     xcb stack. The capture path needs no codecs because wechat-webrtc encodes
+#     VP8 itself, so we skip Debian's full ffmpeg (~200 MB of codec deps).
 #
-# Build:  docker build -t <tag> -f Dockerfile.webrtc .   (context must contain wechat-webrtc)
+# libvpx.so.6 is only in bullseye (trixie ships libvpx7), so the bullseye repo
+# is added for that one package and removed again afterwards.
+#
+# Build:  docker build -t <tag> -f Dockerfile.webrtc .   (context must contain wechat-webrtc + ffmpeg-min)
 # Run:    share the wechat container's /tmp (X socket) + DISPLAY=:0.
 FROM debian:trixie-slim
 
 RUN echo "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list.d/bullseye.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libvpx6 ffmpeg \
+    && apt-get install -y --no-install-recommends \
+        libvpx6 \
+        libxcb1 libxcb-shm0 libxcb-shape0 libxcb-xfixes0 libxau6 libxdmcp6 libbsd0 libmd0 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -f /etc/apt/sources.list.d/bullseye.list
 
 COPY wechat-webrtc /usr/local/bin/wechat-webrtc
+COPY ffmpeg-min /usr/local/bin/ffmpeg
 
 EXPOSE 5801
 ENTRYPOINT ["/usr/local/bin/wechat-webrtc"]
