@@ -1,8 +1,9 @@
 services:
   webrtc:
     # In-container WebRTC publisher for the WeChat desktop (see Dockerfile.webrtc).
-    # Build/publish as ghcr.io/invzhi/wechat-use-webrtc:0.1 (or reference a local build).
-    image: ghcr.io/invzhi/wechat-use-webrtc:0.1
+    # Local pre-built minimal ffmpeg image (x11grab+rawvideo only, no codec deps).
+    # Build it with `docker build -t wechat-use-webrtc:0.1min2 -f Dockerfile.webrtc .`.
+    image: wechat-use-webrtc:0.1min2
     user: 1000:1000
     # Host networking so the WebRTC media (UDP, random port) and the signaling
     # (:5801) are reachable from clients without docker-NAT/STUN gymnastics.
