@@ -40,7 +40,10 @@ services:
     volumes:
       - tmpdir:/tmp
   cua-spacesd:
-    image: ghcr.io/invzhi/wechat-use-cua-spacesd:0.1
+    # Local build that layers the VLM bridge (vlm-bridge.py) onto the published
+    # cua-spacesd image, which ships only the bare binary (no python3/ffmpeg).
+    # Build it with `docker build -t wechat-use-cua-spacesd:0.1vlm -f Dockerfile.vlm .`.
+    image: wechat-use-cua-spacesd:0.1vlm
     user: 1000:1000
     pid: "service:wechat"
     ports:
