@@ -1,8 +1,16 @@
-# wechat-use
+# wechat-use-kiri
 
 Give AI agents a real WeChat desktop they can see and operate.
 
-wechat-use provides a persistent, agent-ready Linux WeChat environment. An AI agent connects to a token-protected MCP endpoint to automate the desktop, while a human can use the same environment in a browser to sign in, supervise the agent, or take over when needed.
+> **About this repository:** `wechat-use-kiri` preserves the version of
+> `wechat-use` that was running in the `wechat-use-kiri` container
+> (**v0.1.1, commit `ca7694a`**) when this snapshot was taken. It is operated
+> with the [kiri](https://runkiri.com) container runtime (image
+> `ghcr.io/invzhi/wechat-use-wechat:0.1`). See
+> [`invzhi/wechat-use`](https://github.com/invzhi/wechat-use) for the upstream
+> project.
+
+wechat-use-kiri provides a persistent, agent-ready Linux WeChat environment. An AI agent connects to a token-protected MCP endpoint to automate the desktop, while a human can use the same environment in a browser to sign in, supervise the agent, or take over when needed.
 
 Docker packages WeChat, its desktop dependencies, Chinese input support, and the automation service into a reproducible environment. It is the delivery mechanism; the goal is to make WeChat a practical tool for AI agents.
 
