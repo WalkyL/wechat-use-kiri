@@ -10,7 +10,7 @@
 # Nothing is built inside this image: the `wechat-lock` binary is pre-built
 # outside (Rust, static-ish; only glibc deps) and COPY'd in.
 #
-# Build:  docker build -t <tag> -f Dockerfile.lock .   (context must contain wechat-lock)
+# Build:  docker build -t <tag> -f Dockerfile.lock .   (wechat-lock is committed in this repo)
 # Run:    listen on :5802, share the wechat container's /tmp.
 FROM debian:trixie-slim
 

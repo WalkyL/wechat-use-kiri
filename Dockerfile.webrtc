@@ -13,7 +13,7 @@
 # libvpx.so.6 is only in bullseye (trixie ships libvpx7), so the bullseye repo
 # is added for that one package and removed again afterwards.
 #
-# Build:  docker build -t <tag> -f Dockerfile.webrtc .   (context must contain wechat-webrtc + ffmpeg-min)
+# Build:  docker build -t <tag> -f Dockerfile.webrtc .   (wechat-webrtc + ffmpeg-min are committed in this repo)
 # Run:    share the wechat container's /tmp (X socket) + DISPLAY=:0.
 FROM debian:trixie-slim
 

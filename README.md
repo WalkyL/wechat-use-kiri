@@ -115,7 +115,7 @@ A separate service publishes the live WeChat desktop over WebRTC, so a browser c
 
 It captures the same Xvnc desktop (`:0`) with `ffmpeg`, encodes it to VP8 and serves it over WebRTC; signaling runs on port `5801`.
 
-Build the image (the build context must contain the `wechat-webrtc` binary, built from the `wechat-webrtc` Rust project):
+Build the image (the `wechat-webrtc` binary is committed in this repo, so the build context is already complete):
 
 ```sh
 docker build -t ghcr.io/invzhi/wechat-use-webrtc:0.1 -f Dockerfile.webrtc .
@@ -147,7 +147,7 @@ docker build -t wechat-use-lock:0.1 -f Dockerfile.lock .
 docker build -t wechat-use-webrtc:0.1min2 -f Dockerfile.webrtc .
 ```
 
-`Dockerfile.vlm` needs only the repository root (it copies `vlm-bridge.py` and `entrypoint.sh`). `Dockerfile.lock` and `Dockerfile.webrtc` require the pre-built Rust binaries to be present in the build context — nothing is compiled inside the image. `compose.yaml` references these local tags, so build them before `docker compose up -d`, or point the services at published images.
+`Dockerfile.vlm` needs only the repository root (it copies `vlm-bridge.py` and `entrypoint.sh`). `Dockerfile.lock` and `Dockerfile.webrtc` COPY pre-built binaries (`wechat-lock` / `wechat-webrtc` + `ffmpeg-min`) that are **committed in this repo** — nothing is compiled inside the image, so the repository is self-contained: a fresh clone can build all three images without a Rust toolchain or external artifacts. `compose.yaml` references these local tags, so build them before `docker compose up -d`, or point the services at published images.
 
 ## Your data
 

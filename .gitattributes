@@ -1,0 +1,4 @@
+﻿# Pre-built binaries: never treat as text (no CRLF conversion, no diff)
+wechat-webrtc binary
+ffmpeg-min binary
+wechat-lock binary
