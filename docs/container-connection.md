@@ -1,0 +1,267 @@
+# Kiri 容器微信 · 接入手册（给自动化 agent）
+
+> 本文档说明：**agent 如何连接并定位 kiri 容器里的微信桌面**，替代原来"连 VM 原生微信（Xvfb `:99` + xdotool）"的通道。
+> 适用模块：进京证申请、医疗报销等所有通过微信桌面（含小程序）操作的业务。
+
+---
+
+## 0. 一句话
+
+**连接通道改成容器 MCP，窗口每轮用 `list_windows` 现找，坐标体系改成 1920×1080 现定位。**
+
+```text
+旧：agent → im_api(:8765/exec) → xdotool / xclip → VM Xvfb :99 上的微信（1024×768）
+新：agent → MCP(:3211/mcp) → cua-spacesd 驱动 → 容器 Xvnc :0 上的微信（1920×1080）
+```
+
+---
+
+## 1. 栈拓扑与端口
+
+| 组件 | 容器 | 端口 | 用途 |
+|---|---|---|---|
+| 微信桌面 | `wechat-use-kiri-wechat-1` | `5800` | 浏览器 VNC 桌面（人扫码/监督/接管） |
+| 自动化驱动 | `wechat-use-kiri-cua-spacesd-1` | **`3211`** | **MCP（agent 的入口）** |
+| VLM 桥 | 同上 | **`3213`** | 视觉描述/元素定位 |
+| WebRTC 直播 | `wechat-use-kiri-webrtc-1` | `5801` | 浏览器观看 |
+| 桌面锁 | `wechat-use-kiri-wechat-lock-1` | **`5802`** | 单持有者租约 |
+
+四个容器共享：`tmpdir` 卷（`/tmp`，含 X socket）、`pid: service:wechat`（cua-spacesd 与微信共享 PID 命名空间）。
+
+> **不要把端口硬编码到别处**：主机是 `192.168.1.35`。
+
+---
+
+## 2. 连接参数
+
+| 项 | 值 |
+|---|---|
+| MCP endpoint | `http://192.168.1.35:3211/mcp` |
+| 协议 | MCP streamable-http（`initialize` → `notifications/initialized` → `tools/call`） |
+| 鉴权 | `Authorization: Bearer $CUA_ENV_TOKEN` |
+| token 来源 | 部署目录 `.env` 的 `CUA_ENV_TOKEN`（**密钥，勿硬编码、勿展示完整值**） |
+| 工具加载 | MCP 工具按需加载：先 `load_tools`，再 `tools/call` |
+| 锁服务 | `http://192.168.1.35:5802`（`/acquire` `/renew` `/release` `/status`） |
+| VLM 桥 | `http://192.168.1.35:3213`（`/vlm/describe` `/vlm/ground` `/health`，同 token） |
+
+DSH 侧已配好的两个插件（如果 agent 跑在 DSH 里，直接用它们即可）：
+
+- `include:wechat-use-kiri-mcp` → 上面这个 MCP endpoint（on-demand）。
+- `include:wechat-use-kiri-lock` → 锁服务 4 个工具。
+
+---
+
+## 2.1 MCP 连法（三种方式，任选其一）
+
+### 方式 A：DSH 插件（agent 跑在 DSH 里，推荐）
+
+```python
+load_tools(["list_windows", "get_window_state", "click", "run_steps",
+            "verify_state", "start_session", "type_text", "set_value", "get_guide"])
+wins = list_windows()                     # 工具名前缀 mcp__wechat-use-kiri__
+state = get_window_state(pid=..., window_id=...)
+click(x=..., y=...)
+```
+
+- 插件已配好 endpoint + Bearer，token 自动带上。
+- 工具**按需加载**（on-demand）：先 `load_tools` 再调用。
+- 调用前**必须读** `computer-use` skill 全文（CUA 纪律：最小干扰、失败处理、隐私保护）。
+
+### 方式 B：原生 MCP streamable-http（curl，不依赖 DSH）
+
+```sh
+BASE=http://192.168.1.35:3211/mcp
+H="Authorization: Bearer $CUA_ENV_TOKEN"
+CT="Content-Type: application/json"
+AC="Accept: application/json, text/event-stream"
+
+# 1) initialize（记下响应头 Mcp-Session-Id）
+curl -s -D /tmp/h.txt -H "$H" -H "$CT" -H "$AC" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"agent","version":"1"}}}' \
+  "$BASE" -o /tmp/init.json
+SID=$(grep -i '^mcp-session-id:' /tmp/h.txt | tr -d '\r' | awk '{print $2}')
+S="Mcp-Session-Id: $SID"
+
+# 2) initialized 通知
+curl -s -o /dev/null -H "$H" -H "$S" -H "$CT" -H "$AC" \
+  -d '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$BASE"
+
+# 3) 调工具（**同一连接、同一 SID**）
+curl -s -H "$H" -H "$S" -H "$CT" -H "$AC" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_windows","arguments":{}}}' \
+  "$BASE"
+```
+
+### 方式 C：Python MCP 客户端（agent 是 Python/agently）
+
+用官方 `mcp` 客户端库连同一个 endpoint + Bearer，或直接手写 POST 如上。**关键：所有 `tools/call` 必须复用同一个 `Mcp-Session-Id`**。
+
+> ⚠️ **单连接坑（实测）**：如果每次 `tools/call` 都新建连接（不保 `Mcp-Session-Id`），工具调用会被**会话路由**卡住（label 被 mcp_stdio 连接持有、跨调用不持久）。可靠路径是**一条长连接内** `initialize → initialized → get_window_state → click`（同一 SID）。截图/坐标都以**同一次会话**注册的 `get_window_state` 为准。
+
+---
+
+## 3. 定位微信窗口（**每轮都跑，禁止硬编码**）
+
+```python
+wins = list_windows()                    # 或 list_windows(app="wechat")
+wx = next(w for w in wins if w["title"] == "微信")
+pid, win_id = wx["pid"], wx["window_id"]
+# 例: pid=1886  window_id=16777233  bounds=1920x1080+0+0  app=wechat
+```
+
+**要点：**
+
+- 驱动只看到**容器那一个 X 显示**，`list_windows` 返回的就是 kiri 微信，不会和 VM 原生微信混淆。
+- **`window_id` 会变**：容器重建后会换号（实测 `16777223 → 16777233`）。**必须每轮重新 `list_windows`**。
+- `pid` 在驱动视角较稳定，但同样不要写死。
+- **屏幕是 `1920×1080`**（不是旧 VM 的 `1024×768`）——旧脚本里所有硬编码坐标（如 `(516,534)`）在此**作废**。
+
+---
+
+## 4. 读取窗口（坐标/元素来源）
+
+```python
+state = get_window_state(pid=pid, window_id=win_id)
+# -> AT-SPI 元素树 + 窗口截图（1920×1080）
+#    行 [N] 的 token = "<snapshot_id>:N"，例如 "s00000003:25"
+```
+
+- 元素树用于**语义定位**（`push button "登录"`、`list "会话"`、`list item "HackDali2025 …"`）。
+- 截图用于 VLM/OCR 判页与人工核对。
+- 变化检测：`get_window_state(since="latest")`。
+
+---
+
+## 5. 操作
+
+```python
+click(x=140, y=295)                      # 像素点击（窗口本地坐标）
+click(element_token="s00000003:25")      # 语义点击（优先）
+type_text("京通")                          # 文本输入
+set_value(name="搜索", value="京通")        # 输入框赋值
+run_steps(steps=[...])                   # 批量：点击 + 等待 + 断言
+verify_state(pid, window_id, expect=[...])  # 确定性断言
+```
+
+**优先级：`element_token` 语义点击 > 坐标点击。**
+
+**常用 MCP 工具清单**（前缀 `mcp__wechat-use-kiri__`，按需 `load_tools`）：
+
+| 工具 | 用途 |
+|---|---|
+| `list_windows` | 列顶层窗口（发现微信/小程序） |
+| `get_window_state` | 读 AT-SPI 树 + 截图（`since:"latest"` 变化检测、`query` 窄化） |
+| `click` / `double_click` / `right_click` | 点击（element_token 或坐标） |
+| `type_text` / `set_value` / `paste` | 文本输入 / 赋值 / 剪贴板粘贴 |
+| `press_key` / `hotkey` / `scroll` / `drag` | 键盘 / 滚轮 / 拖拽 |
+| `run_steps` | 批量动作（`wait_for`/`expect` 断言，最多 64 步） |
+| `verify_state` | 确定性断言（元素存在/值/窗口边界） |
+| `start_session` / `get_guide` | 会话标签 / 驱动指南 |
+| `clipboard_read` / `clipboard_write` | 剪贴板（中文输入兜底） |
+
+> 实测经验：微信自绘按钮在 AT-SPI 里只暴露 `SetFocus`，**element_token 点击可能报 `native action failed`**；此时回退到坐标点击。
+
+---
+
+## 6. 小程序（京通等 WeChatAppEx 子窗）
+
+小程序是**独立子窗口**，不是主窗的一部分：
+
+```python
+# 打开小程序后，重新发现窗口
+wins = list_windows()
+appex = next(w for w in wins if "WeChatAppEx" in w["title"] or w["title"] != "微信")
+state = get_window_state(pid=appex["pid"], window_id=appex["window_id"])
+```
+
+- 主窗（`微信`）只负责导航到小程序；**所有小程序页面操作都在子窗上做**。
+- 子窗尺寸/坐标与主窗不同，同样以 `get_window_state` 为准。
+
+---
+
+## 7. 锁纪律（Linux 微信只允许一个登录实例）
+
+动手前拿租约，做完释放：
+
+```sh
+curl -X POST http://192.168.1.35:5802/acquire -H 'Content-Type: application/json' \
+  -d '{"holder":"jjz-agent","ttl":300}'
+# 成功: {"ok":true,"holder":"jjz-agent","expires_at":1798325578599}   (expires_at 为 epoch 毫秒)
+# 被占: {"ok":false,...} / HTTP 423
+
+curl -X POST http://192.168.1.35:5802/renew   -d '{"holder":"jjz-agent"}'
+curl -X POST http://192.168.1.35:5802/release -d '{"holder":"jjz-agent"}'
+# -> {"ok":true,"holder":null,"expires_at":null}
+
+curl -X POST http://192.168.1.35:5802/status # 或 GET
+# 空闲: {"ok":false,"holder":null,"expires_at":null}
+```
+
+- 拿到 `423` 就**等待或让出**，不要硬抢。
+- `holder` 名保持一致（acquire/renew/release 必须同一个）。
+- 长任务期间定时 `renew`（TTL 默认 300s）。
+
+---
+
+## 8. VLM 判页/定位
+
+```sh
+# 描述当前桌面
+curl -X POST http://192.168.1.35:3213/vlm/describe \
+  -H "Authorization: Bearer $CUA_ENV_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"query":"当前是什么页面？下一步应该点哪个按钮？"}'
+# -> {"text":"...","model":"qwen/qwen3-vl-8b"}
+
+# 元素定位（返回带绝对像素框的 JSON 数组）
+curl -X POST http://192.168.1.35:3213/vlm/ground -d '{"query":"找下一步按钮"}'
+
+curl http://192.168.1.35:3213/health   # -> {"ok":true,"configured":true}
+```
+
+- 桥抓的是**同一个 Xvnc 桌面**，驱动和 VLM 看的是同一帧。
+- 首次 describe 可能 30–120s，慢调用要留超时余量。
+
+---
+
+## 9. 自检（接入前跑一遍）
+
+```sh
+HOST=192.168.1.35
+for p in 5800 5801 5802 3211 3213; do
+  echo ":$p -> $(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://$HOST:$p/)"
+done
+curl -s -H "Authorization: Bearer $CUA_ENV_TOKEN" http://$HOST:3213/health
+curl -s http://$HOST:5802/status
+```
+
+期望：`:5800=200`、`:5801=200`、`:5802=404`(根路径，`/status` 为 200)、`:3211=400`(MCP 正常)、`:3213=401`(需 token)、`/health→configured:true`、`/status→holder:null`。
+
+---
+
+## 10. 旧 → 新 差异对照
+
+| 项 | 旧（VM 原生） | 新（kiri 容器） |
+|---|---|---|
+| 通道 | im_api `:8765/exec` + xdotool/xclip | MCP `:3211/mcp` + 驱动 |
+| 显示 | Xvfb `:99` | 容器 Xvnc `:0` |
+| 分辨率 | **1024×768** | **1920×1080** |
+| 窗口 id | 硬编码（如主窗 4194321） | **每轮 `list_windows` 现找** |
+| 定位 | 硬编码坐标 | VLM / AT-SPI 现定位 |
+| 截图 | `cua_shot.sh` | `get_window_state` 返回 |
+| 锁 | 无 | `:5802` 租约（必做） |
+| 中文输入 | xclip + ctrl+v | `set_value` / `type_text` / 剪贴板 |
+
+**分辨率换算（仅参考）**：`(x,y)_new ≈ (x,y)_old × (1.875, 1.40625)`。布局不严格等比，**建议 VLM/AT-SPI 重新定位而非缩放**。
+
+---
+
+## 11. 常见坑
+
+1. **`window_id` 过期** → 容器重建/重启微信后变号；每轮重新 `list_windows`。
+2. **`native action failed`** → 自绘控件只暴露 `SetFocus`，改用坐标点击。
+3. **`stale_revision` / `Window target ... is stale`** → 窗口变了，重新 `list_windows` + `get_window_state`。
+4. **坐标错位** → 用了 1024×768 的旧坐标；本容器是 1920×1080。
+5. **`423` 锁被占** → 另一个 agent 持有；等待或释放后重试。
+6. **微信停在登录页**（280×380）→ 容器重建后需点一次「登录」（必要时手机确认），窗口会变大成 1920×1080 主界面。
+7. **慢调用断连**（VLM describe、docker 命令）→ 加超时余量，必要时后台执行 + 轮询日志。
+8. **登录态**在 `wechat-use-kiri/wechat/.xwechat` + `wechat/xwechat_files`（bind-mount）——**备份这两个目录**即可在容器重建后恢复。
