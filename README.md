@@ -107,6 +107,8 @@ GET  http://<host>:3213/health
 
 `/vlm/describe` returns the model's description of the current screen; `/vlm/ground` asks for a JSON array of visible elements with absolute pixel boxes. The bridge captures the same Xvnc desktop the MCP server automates, so the agent and the VLM always see the same frame. Both endpoints require `Authorization: Bearer <CUA_ENV_TOKEN>` when `CUA_VLM_REQUIRE_TOKEN=1`.
 
+The published `ghcr.io/invzhi/wechat-use-cua-spacesd:0.1` image ships **only the bare driver binary** — no `vlm-bridge.py`, no `python3`, no `ffmpeg`, and `Entrypoint` is the driver itself. Without the layered local image the bridge simply does not start: port `3213` is the driver's own port, so `/health` and `/vlm/describe` answer nothing. Build the local image first (see [Local images](#local-images)).
+
 ## WebRTC broadcast (optional)
 
 A separate service publishes the live WeChat desktop over WebRTC, so a browser can watch the agent work in real time without the VNC browser page.
@@ -126,6 +128,26 @@ http://<host>:5801/
 ```
 
 A viewer page opens and connects to the stream. Optional settings: `WEBRTC_FPS` (default `10`) and `WEBRTC_BITRATE_KBPS` (default `2000`).
+
+## Local images
+
+Three services run from locally built images because their binaries are not published:
+
+| Image | Dockerfile | What it adds |
+|---|---|---|
+| `wechat-use-cua-spacesd:0.1vlm` | `Dockerfile.vlm` | layers the repo's `vlm-bridge.py` + `entrypoint.sh` onto `ghcr.io/invzhi/wechat-use-cua-spacesd:0.1`, installing `python3` and `ffmpeg`; the driver stays at 0.22.0 |
+| `wechat-use-lock:0.1` | `Dockerfile.lock` | COPYs the pre-built `wechat-lock` static binary |
+| `wechat-use-webrtc:0.1min2` | `Dockerfile.webrtc` | COPYs the pre-built `wechat-webrtc` static binary |
+
+Build from the repository root:
+
+```sh
+docker build -t wechat-use-cua-spacesd:0.1vlm -f Dockerfile.vlm .
+docker build -t wechat-use-lock:0.1 -f Dockerfile.lock .
+docker build -t wechat-use-webrtc:0.1min2 -f Dockerfile.webrtc .
+```
+
+`Dockerfile.vlm` needs only the repository root (it copies `vlm-bridge.py` and `entrypoint.sh`). `Dockerfile.lock` and `Dockerfile.webrtc` require the pre-built Rust binaries to be present in the build context — nothing is compiled inside the image. `compose.yaml` references these local tags, so build them before `docker compose up -d`, or point the services at published images.
 
 ## Your data
 

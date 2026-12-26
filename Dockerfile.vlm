@@ -1,0 +1,9 @@
+# Layer the VLM bridge onto the published cua-spacesd image (same driver 0.22.0).
+# The published image ships only the bare cua-spacesd binary; this adds the
+# python3/ffmpeg runtime and the repo's vlm-bridge.py + entrypoint.sh.
+FROM ghcr.io/invzhi/wechat-use-cua-spacesd:0.1
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY vlm-bridge.py /usr/local/bin/vlm-bridge.py
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/vlm-bridge.py /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
