@@ -5,6 +5,7 @@ services:
     pid: "service:wechat"
     ports:
       - 3211:3211
+      - "3213:3213"
     depends_on:
       wechat:
         condition: service_healthy
@@ -13,6 +14,14 @@ services:
       DISPLAY: :0
       DBUS_SESSION_BUS_ADDRESS: unix:path=/tmp/dbus.base
       CUA_ENV_TOKEN: $CUA_ENV_TOKEN
+      # External VLM bridge (vlm-bridge.py). CUA_VLM_URL is an
+      # OpenAI-compatible base URL, e.g. http://192.168.1.24:1234/v1.
+      CUA_VLM_URL: $CUA_VLM_URL
+      CUA_VLM_TOKEN: $CUA_VLM_TOKEN
+      CUA_VLM_MODEL: $CUA_VLM_MODEL
+      CUA_VLM_PORT: ${CUA_VLM_PORT:-3213}
+      CUA_VLM_SIZE: ${CUA_VLM_SIZE:-1920x1080}
+      CUA_VLM_REQUIRE_TOKEN: ${CUA_VLM_REQUIRE_TOKEN:-1}
     volumes:
       - tmpdir:/tmp
   wechat:

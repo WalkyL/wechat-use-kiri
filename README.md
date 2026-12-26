@@ -84,6 +84,29 @@ Authorization: Bearer <CUA_ENV_TOKEN>
 
 Once connected, the agent can automate the same desktop visible in your browser. Keep the browser session available for QR-code sign-in, verification challenges, and any actions that require human approval.
 
+## External VLM (optional)
+
+The automation container ships a configurable **external VLM bridge** on port `3213`, next to the MCP surface. It lets the automation layer interpret the live desktop with a vision-language model that lives *outside* the container.
+
+Set these in `.env`:
+
+```dotenv
+CUA_VLM_URL=http://192.168.1.24:1234/v1   # OpenAI-compatible base URL
+CUA_VLM_TOKEN=                            # optional bearer token
+CUA_VLM_MODEL=qwen2.5-vl-7b               # model name
+CUA_VLM_REQUIRE_TOKEN=1                   # require CUA_ENV_TOKEN on the bridge
+```
+
+Then the container exposes:
+
+```text
+POST http://<host>:3213/vlm/describe   {"query": "What screen is this?"}
+POST http://<host>:3213/vlm/ground     {"query": "Find the send button"}
+GET  http://<host>:3213/health
+```
+
+`/vlm/describe` returns the model's description of the current screen; `/vlm/ground` asks for a JSON array of visible elements with absolute pixel boxes. The bridge captures the same Xvnc desktop the MCP server automates, so the agent and the VLM always see the same frame. Both endpoints require `Authorization: Bearer <CUA_ENV_TOKEN>` when `CUA_VLM_REQUIRE_TOKEN=1`.
+
 ## Your data
 
 WeChat saves your login state and files in:

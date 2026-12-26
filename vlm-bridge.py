@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""vlm-bridge: a configurable external-VLM endpoint for the cua container.
+
+Captures the Xvnc desktop (shared /tmp, DISPLAY=:0) and asks an external
+OpenAI-compatible vision-language model to describe or ground it. This is the
+"external VLM" hook for the automation layer: point CUA_VLM_URL at any
+OpenAI-compatible /chat/completions endpoint and call the bridge instead of
+embedding a model in the container.
+
+Configuration (environment):
+
+    CUA_VLM_URL      OpenAI-compatible base URL, e.g. http://host:port/v1
+    CUA_VLM_TOKEN    optional bearer token for the VLM endpoint
+    CUA_VLM_MODEL    model name, e.g. qwen2.5-vl-7b
+    CUA_VLM_PORT     listen port (default 3213)
+    CUA_VLM_SIZE     capture size WxH (default 1920x1080)
+    CUA_VLM_DISPLAY  X display to capture (default :0)
+
+Endpoints (plain HTTP, same token rules as the MCP surface if CUA_ENV_TOKEN
+is set and CUA_VLM_REQUIRE_TOKEN=1):
+
+    GET  /health                 -> {"ok": true, "configured": bool}
+    POST /vlm/describe           {"query": "..."} -> {"text": "...", "model": "..."}
+    POST /vlm/ground             {"query": "..."} -> {"elements": [...], "raw": "..."}
+
+The /vlm/ground prompt asks the VLM for a JSON array of visible elements with
+absolute pixel boxes; the response is parsed best-effort and the raw text is
+kept in "raw".
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+VLM_URL = os.environ.get("CUA_VLM_URL", "").rstrip("/")
+VLM_TOKEN = os.environ.get("CUA_VLM_TOKEN", "")
+VLM_MODEL = os.environ.get("CUA_VLM_MODEL", "")
+VLM_PORT = int(os.environ.get("CUA_VLM_PORT", "3213"))
+VLM_SIZE = os.environ.get("CUA_VLM_SIZE", "1920x1080")
+VLM_DISPLAY = os.environ.get("CUA_VLM_DISPLAY", ":0")
+REQUIRE_TOKEN = os.environ.get("CUA_VLM_REQUIRE_TOKEN", "") == "1"
+CUA_TOKEN = os.environ.get("CUA_ENV_TOKEN", "")
+
+
+def log(msg):
+    sys.stderr.write("[vlm-bridge] %s\n" % msg)
+    sys.stderr.flush()
+
+
+def authorized(handler):
+    """Check the bearer token when CUA_VLM_REQUIRE_TOKEN=1."""
+    if not REQUIRE_TOKEN:
+        return True
+    auth = handler.headers.get("Authorization", "")
+    return auth == "Bearer " + CUA_TOKEN
+
+
+def capture():
+    """Capture the X display as PNG bytes using ffmpeg x11grab."""
+    fd, path = tempfile.mkstemp(suffix=".png")
+    os.close(fd)
+    try:
+        r = subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-y",
+             "-f", "x11grab", "-video_size", VLM_SIZE, "-i", VLM_DISPLAY,
+             "-frames:v", "1", path],
+            capture_output=True, timeout=20,
+        )
+        if r.returncode != 0:
+            err = r.stderr.decode(errors="replace")[:300]
+            raise RuntimeError("capture failed: %s" % err)
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def vlm(query, image_png, mode):
+    """Call the external VLM; return its text answer."""
+    if not VLM_URL or not VLM_MODEL:
+        raise RuntimeError("CUA_VLM_URL / CUA_VLM_MODEL are not configured")
+    b64 = base64.b64encode(image_png).decode()
+    if mode == "ground":
+        prompt = (
+            "Return ONLY a JSON array of visible UI elements. Each element is "
+            '{"type":"<button|input|text|icon|window|other>","text":"<text or '
+            'label>","x":<int>,"y":<int>,"w":<int>,"h":<int>}. Coordinates are '
+            "absolute pixels of the image, origin top-left. No prose, no code "
+            "fence. Query: " + query
+        )
+    else:
+        prompt = query or "Describe this screen in detail."
+    payload = json.dumps({
+        "model": VLM_MODEL,
+        "messages": [{"role": "user", "content": [
+            {"type": "text", "text": prompt},
+            {"type": "image_url",
+             "image_url": {"url": "data:image/png;base64," + b64}},
+        ]}],
+        "temperature": 0.0,
+    }).encode()
+    headers = {"Content-Type": "application/json"}
+    if VLM_TOKEN:
+        headers["Authorization"] = "Bearer " + VLM_TOKEN
+    req = urllib.request.Request(VLM_URL + "/chat/completions",
+                                 data=payload, headers=headers)
+    with urllib.request.urlopen(req, timeout=180) as resp:
+        data = json.loads(resp.read().decode())
+    return data["choices"][0]["message"]["content"]
+
+
+def parse_elements(text):
+    """Best-effort parse of the VLM's JSON element array."""
+    m = re.search(r"\[[\s\S]*\]", text)
+    if not m:
+        return None
+    try:
+        val = json.loads(m.group(0))
+        if isinstance(val, list):
+            return val
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
+def send(handler, code, obj):
+    body = json.dumps(obj).encode()
+    handler.send_response(code)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def handle(handler):
+    if not authorized(handler):
+        send(handler, 401, {"error": "unauthorized"})
+        return
+    path = handler.path.split("?")[0]
+    if path == "/health":
+        send(handler, 200, {"ok": True,
+                            "configured": bool(VLM_URL and VLM_MODEL)})
+        return
+    if path in ("/vlm/describe", "/vlm/ground"):
+        try:
+            n = int(handler.headers.get("Content-Length", "0"))
+            req = json.loads(handler.rfile.read(n).decode() or "{}")
+        except (ValueError, TypeError):
+            send(handler, 400, {"error": "bad json"})
+            return
+        mode = "ground" if path == "/vlm/ground" else "describe"
+        try:
+            img = capture()
+            text = vlm(str(req.get("query", "")), img, mode)
+        except Exception as e:  # noqa: BLE001 - report any capture/VLM error
+            send(handler, 502, {"error": str(e)})
+            return
+        if mode == "ground":
+            elems = parse_elements(text)
+            send(handler, 200, {"elements": elems if elems is not None else [],
+                                "raw": text, "model": VLM_MODEL})
+        else:
+            send(handler, 200, {"text": text, "model": VLM_MODEL})
+        return
+    send(handler, 404, {"error": "not found"})
+
+
+def main():
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            log(fmt % args)
+
+        def do_GET(self):
+            handle(self)
+
+        def do_POST(self):
+            handle(self)
+
+    log("listening on 0.0.0.0:%d url=%s model=%s" % (VLM_PORT, VLM_URL or "(unset)", VLM_MODEL or "(unset)"))
+    HTTPServer(("0.0.0.0", VLM_PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
