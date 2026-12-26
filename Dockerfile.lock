@@ -1,0 +1,20 @@
+# wechat-lock — single-holder lease over the WeChat desktop.
+#
+# Linux WeChat keeps only ONE logged-in instance, so when several agents automate
+# it they must contend for that single resource. This tiny service holds a single
+# lease with a TTL (acquire / renew / release / status); the TTL expires a lease
+# if the holder dies without releasing it, so a crashed agent cannot deadlock the
+# desktop. The lease is persisted into the shared /tmp (LEASE_FILE) so a restart
+# of this container keeps the holder.
+#
+# Nothing is built inside this image: the `wechat-lock` binary is pre-built
+# outside (Rust, static-ish; only glibc deps) and COPY'd in.
+#
+# Build:  docker build -t <tag> -f Dockerfile.lock .   (context must contain wechat-lock)
+# Run:    listen on :5802, share the wechat container's /tmp.
+FROM debian:trixie-slim
+
+COPY wechat-lock /usr/local/bin/wechat-lock
+
+EXPOSE 5802
+ENTRYPOINT ["/usr/local/bin/wechat-lock"]
