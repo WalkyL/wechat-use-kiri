@@ -1,0 +1,23 @@
+# wechat-webrtc — in-container WebRTC publisher for the WeChat desktop.
+#
+# Captures the shared X display (DISPLAY, default :0) with ffmpeg x11grab,
+# encodes VP8 and serves it over WebRTC (signaling on :5801, axum).
+#
+# The pre-built `wechat-webrtc` binary links libvpx.so.6. Debian trixie only
+# ships libvpx7, so libvpx6 is pulled from the bullseye archive and the
+# bullseye repo is removed again afterwards (installed packages stay).
+#
+# Build:  docker build -t <tag> -f Dockerfile.webrtc .   (context must contain wechat-webrtc)
+# Run:    share the wechat container's /tmp (X socket) + DISPLAY=:0.
+FROM debian:trixie-slim
+
+RUN echo "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.list.d/bullseye.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends libvpx6 ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/apt/sources.list.d/bullseye.list
+
+COPY wechat-webrtc /usr/local/bin/wechat-webrtc
+
+EXPOSE 5801
+ENTRYPOINT ["/usr/local/bin/wechat-webrtc"]

@@ -1,4 +1,25 @@
 services:
+  webrtc:
+    # In-container WebRTC publisher for the WeChat desktop (see Dockerfile.webrtc).
+    # Build/publish as ghcr.io/invzhi/wechat-use-webrtc:0.1 (or reference a local build).
+    image: ghcr.io/invzhi/wechat-use-webrtc:0.1
+    user: 1000:1000
+    # Host networking so the WebRTC media (UDP, random port) and the signaling
+    # (:5801) are reachable from clients without docker-NAT/STUN gymnastics.
+    network_mode: host
+    depends_on:
+      wechat:
+        condition: service_healthy
+        restart: true
+    environment:
+      DISPLAY: :0
+      LISTEN: 0.0.0.0:5801
+      # Media UDP bind; leave unset for an OS-assigned port (advertised via ICE).
+      # MEDIA_BIND: 0.0.0.0:0
+      FPS: ${WEBRTC_FPS:-10}
+      BITRATE_KBPS: ${WEBRTC_BITRATE_KBPS:-2000}
+    volumes:
+      - tmpdir:/tmp
   cua-spacesd:
     image: ghcr.io/invzhi/wechat-use-cua-spacesd:0.1
     user: 1000:1000

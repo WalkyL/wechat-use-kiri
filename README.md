@@ -107,6 +107,26 @@ GET  http://<host>:3213/health
 
 `/vlm/describe` returns the model's description of the current screen; `/vlm/ground` asks for a JSON array of visible elements with absolute pixel boxes. The bridge captures the same Xvnc desktop the MCP server automates, so the agent and the VLM always see the same frame. Both endpoints require `Authorization: Bearer <CUA_ENV_TOKEN>` when `CUA_VLM_REQUIRE_TOKEN=1`.
 
+## WebRTC broadcast (optional)
+
+A separate service publishes the live WeChat desktop over WebRTC, so a browser can watch the agent work in real time without the VNC browser page.
+
+It captures the same Xvnc desktop (`:0`) with `ffmpeg`, encodes it to VP8 and serves it over WebRTC; signaling runs on port `5801`.
+
+Build the image (the build context must contain the `wechat-webrtc` binary, built from the `wechat-webrtc` Rust project):
+
+```sh
+docker build -t ghcr.io/invzhi/wechat-use-webrtc:0.1 -f Dockerfile.webrtc .
+```
+
+The compose `webrtc` service uses host networking so the WebRTC media (UDP) and the signaling (`5801`) are reachable from clients. Open:
+
+```text
+http://<host>:5801/
+```
+
+A viewer page opens and connects to the stream. Optional settings: `WEBRTC_FPS` (default `10`) and `WEBRTC_BITRATE_KBPS` (default `2000`).
+
 ## Your data
 
 WeChat saves your login state and files in:
