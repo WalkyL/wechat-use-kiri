@@ -11,7 +11,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 		gzip \
 		libx11-6 \
 		libxi6 \
-		libxkbcommon-x11-0
+		libxkbcommon-x11-0 \
+		libxtst6
 
 # Install cua-spacesd.
 RUN set -eux; \

@@ -63,7 +63,7 @@ services:
       CUA_VLM_TOKEN: $CUA_VLM_TOKEN
       CUA_VLM_MODEL: $CUA_VLM_MODEL
       CUA_VLM_PORT: ${CUA_VLM_PORT:-3213}
-      CUA_VLM_SIZE: ${CUA_VLM_SIZE:-1920x1080}
+      CUA_VLM_SIZE: ${CUA_VLM_SIZE:-1024x768}
       CUA_VLM_REQUIRE_TOKEN: ${CUA_VLM_REQUIRE_TOKEN:-1}
     volumes:
       - tmpdir:/tmp
@@ -77,6 +77,14 @@ services:
     build:
       context: .
       dockerfile: wechat/Dockerfile.ns
+    # Allow the WeChatAppEx (mini-program renderer, Chromium) to create the
+    # PID/network namespaces its sandbox needs; the container forbids that by
+    # default (EPERM) and every renderer crashes on start. Combined with the
+    # --no-sandbox wrapper (wechat/Dockerfile.ns) and software GL below, this is
+    # what makes mini-programs open reliably (verified run experience).
+    cap_add:
+      - SYS_ADMIN
+      - SYS_PTRACE
     # Networking: enable exactly ONE option.
     # Option 1: Host networking, when you need to import/export chat history.
     # network_mode: host
@@ -89,6 +97,13 @@ services:
       KEEP_APP_RUNNING: 1
       WEB_LISTENING_PORT: 5800
       VNC_LISTENING_PORT: -1
+      DISPLAY_WIDTH: 1024
+      DISPLAY_HEIGHT: 768
+      # Software GL: the container has no GPU; WeChat/Chromium must render with
+      # llvmpipe or the window/compositor fails to come up (verified).
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GALLIUM_DRIVER: llvmpipe
+      ELECTRON_DISABLE_GPU: "1"
     volumes:
       - tmpdir:/tmp
       - ./wechat/.xwechat:/config/.xwechat

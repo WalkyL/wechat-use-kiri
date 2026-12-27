@@ -30,6 +30,17 @@ AI agent -> MCP -> Automation service -> Linux WeChat desktop <- Browser - Human
 
 The agent and the human share the same WeChat session. The MCP endpoint is intended for agent automation; browser access is intended for setup, supervision, and manual intervention.
 
+## Verified run experience
+
+Three settings below were settled by running this stack against a real WeChat
+account. They are applied in `compose.yaml` / `Dockerfile` by default.
+
+| Setting | Value | Why |
+|---|---|---|
+| Desktop resolution | `DISPLAY_WIDTH=1024`, `DISPLAY_HEIGHT=768` | the resolution every script, coordinate table and VLM grounding box in this project is based on; keep it, do not let the Xvnc default grow to 1920×1080 |
+| Mini-program support | `cap_add: SYS_ADMIN, SYS_PTRACE` + `LIBGL_ALWAYS_SOFTWARE=1` / `GALLIUM_DRIVER=llvmpipe` / `ELECTRON_DISABLE_GPU=1` | WeChatAppEx (the Chromium mini-program renderer) must create PID/network namespaces for its sandbox — the container refuses them by default (`EPERM`) and every renderer crashes at start. The caps plus software GL are what make mini-programs actually open. Together with the `--no-sandbox` wrapper in `wechat/Dockerfile.ns` they form two layers of the same fix. |
+| Synthetic input | `libxtst6` in the automation image | the driver's background (XTest) pointer path needs the XTest extension library; without it pixel clicks report `background_unavailable` and only foreground activation works |
+
 ## Requirements
 
 - A computer with Docker Engine and Docker Compose.
@@ -93,7 +104,7 @@ Set these in `.env`:
 ```dotenv
 CUA_VLM_URL=http://192.168.1.24:1234/v1   # OpenAI-compatible base URL
 CUA_VLM_TOKEN=                            # optional bearer token
-CUA_VLM_MODEL=qwen2.5-vl-7b               # model name
+CUA_VLM_MODEL=qwen3-vl-8b                 # model name
 CUA_VLM_REQUIRE_TOKEN=1                   # require CUA_ENV_TOKEN on the bridge
 ```
 
