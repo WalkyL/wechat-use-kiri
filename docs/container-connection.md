@@ -161,6 +161,51 @@ verify_state(pid, window_id, expect=[...])  # 确定性断言
 
 > 实测经验：微信自绘按钮在 AT-SPI 里只暴露 `SetFocus`，**element_token 点击可能报 `native action failed`**；此时回退到坐标点击。
 
+### 5.1 点击投递模式 `delivery_mode`（关键）
+
+`click` **本来就支持** `delivery_mode` 参数（`enum: ["background","foreground"]`，默认 `background`）——不需要改代码，直接传即可。
+
+| `delivery_mode` | 行为 | 适用 |
+|---|---|---|
+| **`background`**（默认） | **不 raise、不激活**目标窗口；X11 走 XTEST 或独立 XInput2 虚拟指针（`mpx_pointer`）。像素点击会先试 accessible action / container selection，再落虚拟指针 | 原生控件、已聚焦控件；**最小干扰**（不抢用户焦点） |
+| **`foreground`** | **显式激活目标窗口**（raise + 拿焦点）→ 在聚焦态发输入 → 完成后**尝试恢复原焦点** | Electron/Chromium、WPF/WinUI、UWP、自绘按钮等**依赖窗口聚焦态**的框架 |
+
+**为什么 `background` 在 Electron/小程序上"点了没反应"**：Chromium 系按**窗口聚焦态**分发鼠标——窗口未被抬升/聚焦时，合成鼠标事件被吞掉或路由错。XTEST 事件在 X 协议层与真实输入无法区分，真正区别是**窗口有没有被激活**。所以 `background` 表现为无反应，`foreground` 即通。
+
+**正常的点击长这样**（两种写法）：
+
+```json
+{ "delivery_mode": "foreground", "pid": 1886, "window_id": 16777233, "x": 516, "y": 534 }
+```
+
+```json
+{ "delivery_mode": "foreground", "element_token": "s00000003:25" }
+```
+
+**坐标帧**：`x/y` 必须是**该窗口自己 `get_window_state` 截图的窗口本地像素**。桌面像素用 `scope:"desktop"` + `coordinate_frame:"desktop"`；`zoom` 像素用 `from_zoom:true`。点击前先 `get_window_state`（可带 `ui_tree_revision` 防 `stale_revision`）。
+
+**升级规则（最小干扰 → 必要时升级）**：
+
+1. 先 `background`（默认，不打扰用户）。
+2. 不落地（Electron/Chromium、自绘按钮、未聚焦窗口）→ 改 `foreground`。代价：短暂抢焦点（Level 2），完成后尝试恢复原焦点。
+3. `run_steps` 可整体设，不必每步写：
+
+```json
+{
+  "pid": 1886, "window_id": 16777233,
+  "delivery_mode": "foreground",
+  "foreground_fallback": true,
+  "steps": [
+    { "tool": "click", "args": { "x": 516, "y": 534 } },
+    { "tool": "click", "args": { "name": "下一步" }, "expect": [{ "text": "已提交" }] }
+  ],
+  "observe": {}
+}
+```
+
+- 顶层 `delivery_mode` = 各步骤未自设时的默认值。
+- `foreground_fallback: true` = background 被拒时自动再用 foreground 重试一次（最省事，但接受短暂抢焦点）。
+
 ---
 
 ## 6. 小程序（京通等 WeChatAppEx 子窗）
@@ -265,3 +310,4 @@ curl -s http://$HOST:5802/status
 6. **微信停在登录页**（280×380）→ 容器重建后需点一次「登录」（必要时手机确认），窗口会变大成 1920×1080 主界面。
 7. **慢调用断连**（VLM describe、docker 命令）→ 加超时余量，必要时后台执行 + 轮询日志。
 8. **登录态**在 `wechat-use-kiri/wechat/.xwechat` + `wechat/xwechat_files`（bind-mount）——**备份这两个目录**即可在容器重建后恢复。
+9. **`background` 点击无反应**（Electron/小程序/自绘按钮）→ 改 `delivery_mode:"foreground"`（激活窗口再点，见 §5.1）。
