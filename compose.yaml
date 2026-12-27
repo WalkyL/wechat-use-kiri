@@ -68,7 +68,15 @@ services:
     volumes:
       - tmpdir:/tmp
   wechat:
-    image: ghcr.io/invzhi/wechat-use-wechat:0.1
+    # Local build that layers --no-sandbox onto the published WeChat image so
+    # mini-programs can open. WeChatAppEx (the mini-program renderer,
+    # Chromium-based) needs to create PID/network namespaces for its sandbox;
+    # the container forbids that (EPERM) and every renderer crashes on start.
+    # Build it with `docker build -t wechat-use-wechat:0.1ns -f wechat/Dockerfile.ns .`.
+    image: wechat-use-wechat:0.1ns
+    build:
+      context: .
+      dockerfile: wechat/Dockerfile.ns
     # Networking: enable exactly ONE option.
     # Option 1: Host networking, when you need to import/export chat history.
     # network_mode: host
