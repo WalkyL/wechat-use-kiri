@@ -16,5 +16,7 @@ FROM debian:trixie-slim
 
 COPY wechat-lock /usr/local/bin/wechat-lock
 
+RUN chmod +x /usr/local/bin/wechat-lock
+
 EXPOSE 5802
 ENTRYPOINT ["/usr/local/bin/wechat-lock"]

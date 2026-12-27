@@ -27,6 +27,7 @@ RUN echo "deb http://deb.debian.org/debian bullseye main" > /etc/apt/sources.lis
 
 COPY wechat-webrtc /usr/local/bin/wechat-webrtc
 COPY ffmpeg-min /usr/local/bin/ffmpeg
+RUN chmod +x /usr/local/bin/wechat-webrtc /usr/local/bin/ffmpeg
 
 EXPOSE 5801
 ENTRYPOINT ["/usr/local/bin/wechat-webrtc"]
