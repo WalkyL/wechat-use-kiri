@@ -246,6 +246,22 @@ curl -X POST http://192.168.1.35:5802/status # 或 GET
 - `holder` 名保持一致（acquire/renew/release 必须同一个）。
 - 长任务期间定时 `renew`（TTL 默认 300s）。
 
+### 7.1 TTL 过期后还能操作吗（实测）
+
+**技术上：能。** 锁是**咨询性（advisory）**的——`wechat-lock` 只是 HTTP 租约服务，**MCP 驱动 `cua-spacesd` 完全不检查锁**（无硬闸门）。TTL 过期后驱动照样接受点击/输入。
+
+**但按纪律：不能继续。** 实测（acquire `ttl=2` → 等 3.2s 后）：
+
+| 步骤 | 结果 |
+|---|---|
+| TTL 过期后 `status` | `ok:false`，但 **holder 仍是旧名**、`expires_at` 还是旧的（过期租约文件**残留旧名**，未清空） |
+| 过期 holder `renew` | **HTTP 409**（"lease no longer yours"） |
+| **别的** agent `acquire` | **`ok:true`**（过期租约已释放，**别人能接管**） |
+
+- **`renew` 返回 409 = 铁证"租约不再属于你" → 立即停止操作**（明确停手信号，非灰色地带）。
+- `status` 显示 `ok:false` 但 holder 还是你 → 说明已过期，**别被旧名骗了**，需重新 `acquire`。
+- 长任务**先 renew 确认有效再操作**；操作完**必须 release**（不 release 只是挂着等过期，浪费资源、挡别人）。
+
 ---
 
 ## 8. VLM 判页/定位
