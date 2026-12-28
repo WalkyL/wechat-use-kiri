@@ -9,5 +9,6 @@
 # crashes on start, so no mini-program can open.
 #
 # The real binary is renamed to WeChatAppEx.real; this wrapper forces
-# --no-sandbox onto it. Chromium parses the switch regardless of position.
-exec /opt/wechat/RadiumWMPF/runtime/WeChatAppEx.real --no-sandbox "$@"
+# --no-sandbox onto it. v5: also --disable-3d-apis (home page stable;
+# new mini-program first load may still hit the deterministic XWeb fatal). Chromium parses the switch regardless of position.
+exec /opt/wechat/RadiumWMPF/runtime/WeChatAppEx.real --no-sandbox --disable-3d-apis "$@"

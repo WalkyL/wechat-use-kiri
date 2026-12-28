@@ -89,7 +89,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 **现象**：小程序 webview 整页显示"无法打开此网页 / 请尝试按以下提示操作：重新启动微信 / 错误代码：5"，有"重新加载"蓝色按钮（页面自身建议重启微信）。
 
-**根因（实测）**：容器**无 GPU**（`/dev/dri` 未暴露，`15-check-gpu.sh` 报 no GPU/render node）→ 小程序 webview（`WeChatAppEx` / `XWeb_linux`）只能软件渲染 **ANGLE + SwiftShader**（GPU 进程 `--use-gl=angle --use-angle=swiftshader-webgl`；渲染器 `--disable-gpu-compositing --num-raster-threads=1`）→ **SwiftShader 软件 Vulkan 渲染进程间歇性崩溃**（周期多天多次，crashpad `/config/.xwechat/crashinfo/completed/*.dmp` 均为 `--type=renderer`）→ 错误 5。**非网络 / 非 OOM / 非分辨率切换引起**（容器无内存/CPU 上限，宿主 32GB 余 19GB）。**这是无 GPU 容器 + SwiftShader 软件渲染的结构性问题，会复发，非一次性。**
+**根因（实测，5 个 dmp 解析）**：崩溃 = **确定性 Chromium 致命**，5/5 dmp RIP 完全相同：offset `0x9e53be8`，落在 `WeChatAppEx.real`（Chromium 本体），异常码 `0x5`(SIGTRAP)；崩溃点 `int3`(0xCC)@`0x9e53be7` + `ud2`(0x0F 0x0B)@`0x9e53be8`，前一条 `call malloc_stats`（glibc 堆统计）→ **CHECK/assert 致命**（WeChatAppEx/XWeb 自身 bug，非 SwiftShader 库崩、非 OOM、非网络）。**GPU 配置实测都不能完全防崩**：基线 SwiftShader 秒崩；强制 Mesa llvmpipe（`--use-angle=gl`）仍崩（同址）→ 证伪"SwiftShader 崩"；`--disable-webgl` 仍崩（同址）；`--disable-3d-apis` **主页稳定 ~5min（部分改善）**，但**新小程序首载（京通首次打开）仍可能崩**（同址）。→ 与 GPU 后端/WebGL/3D-APIs 无关，是 **WeChat/XWeb 确定性致命**；`--disable-3d-apis` 值得保留（主页不再秒崩），真正缓解 = 下方"重新加载"SOP。wrapper 已带 `--disable-3d-apis`（`wechat/rootfs/appex-wrapper.sh`，`wechat/Dockerfile.ns` 打包）。
 
 **关联症状（同一根因，勿当网络故障）**：小程序主页/列表页**部分图标或封面灰色占位**（其余正常）。判定非网络：DNS 正常（CDN 域名解析成功）、主机/容器可达微信 CDN、多数图能加载、点 ⟳ 重载能恢复一部分且新内容在拉、**同一图标有时成有时灰**（排除单主机不通）。实质 = **渲染器崩溃中断了图片加载/解码**（在途请求被丢）。处理：点工具条 ⟳ 重载（或按下方 SOP）恢复；**不必查网**。
 
