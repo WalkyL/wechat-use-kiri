@@ -299,6 +299,25 @@ curl -s http://$HOST:5802/status
 
 ---
 
+
+## 9.1 分辨率控制（resolution-ctl 容器，可移植）
+
+agent 切换微信容器分辨率走 `resolution-ctl` 容器（`compose.yaml` 的 `resolution-ctl` 服务，宿主端口 **3214**）。它是栈内镜像（`wechat-resolution-ctl:v1`，基镜像用栈内已有的 `wechat-use-cua-spacesd`，不依赖外网基镜像），**不依赖宿主 systemd、docker CLI 或 compose 插件**——通过挂载宿主 `docker.sock` 的 Docker Engine API（仅标准库）重建 `wechat` + `cua-spacesd` 使新 env 生效。**任何 Docker 主机 `docker compose up -d` 即起**，无需宿主装任何东西（宿主 docker socket 路径用 `.env` 的 `DOCKER_SOCK` 参数化，默认 `/var/run/docker.sock`）。
+
+```sh
+TOKEN=$CUA_ENV_TOKEN
+# 查当前/切换
+curl -s -H "Authorization: Bearer $TOKEN" http://$HOST:3214/resolution
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"size":"1024x1280"}' http://$HOST:3214/resolution
+# -> {"ok":true,"size":"1024x1280","note":"微信已重启; 若出现登录确认窗需点一次'登录'恢复"}
+```
+
+- 允许值：`1024x768`、`1280x1024`、`1024x1280`、`900x1280`。
+- **换分辨率 = 重启 wechat 容器 = 重启微信**：Xvfb/Xvnc 尺寸启动时锁死，只能重建生效。微信数据卷保留，**不会丢登录**：重启后弹"登录确认窗"，agent 点一次绿"登录"即恢复（非扫码，已实测 768→1280→768 往返闭环）。
+- 宿主脚本 `./set_resolution.sh 1280x800` 等价（改 `.env` 的 `DISPLAY_WIDTH/HEIGHT` + `CUA_VLM_SIZE`，重启 wechat + cua-spacesd；路径可移植，容器内用 `RESOLUTION_DIR`，宿主用脚本所在目录）。
+- 切分辨率后**模板/几何常量需按新尺寸重新裁剪**（`config/layout_*.json`、`templates/`），VLM 定位用几何锚点而非缩放。
+
 ## 10. 旧 → 新 差异对照
 
 | 项 | 旧（VM 原生） | 新（kiri 容器） |
