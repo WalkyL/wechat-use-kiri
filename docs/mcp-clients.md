@@ -21,7 +21,7 @@
 | token 来源 | 宿主栈 `.env` 的 `CUA_ENV_TOKEN`（与 `:3213`/`:3214` 同值） |
 | 宿主 `<HOST>` | 默认 `192.168.1.35`（内网；agent 须能路由到；可改 `.env`） |
 | VLM 桥 | `http://<HOST>:3213`：`/health`、`/capture`、`/vlm/describe`、`/vlm/ground`、`/vlm/locate`（Bearer） |
-| 分辨率 | `http://<HOST>:3214/resolution` GET/POST（Bearer；`{"size":"1024x1280"}`，白名单 4 个） |
+| 分辨率 | `http://<HOST>:3214/resolution` GET/POST（Bearer；`{"size":"1024x1280"}`，白名单 5 个：1024x768/1280x1024/1024x1280/900x1280/1280x1280） |
 | 锁 | `http://<HOST>:5802`：`/status` GET（**免 token**）；acquire/renew/release 同端口 |
 
 ## 2. 注册（按 agent 三选一）

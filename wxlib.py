@@ -187,7 +187,15 @@ class WeChat:
         # 同会话需先 get_window_state 绑定截图上下文（否则 screenshot_context_missing）
         if bind:
             try:
-                self.get_window_state(pid, win, max_elements=5)
+                st = self.get_window_state(pid, win, max_elements=5)
+                # cua-driver click x/y 是 get_window_state 截图帧；大屏(>1.15MP)
+                # 截图被缩放(frame_scale<1, 如 1280x1280 -> 0.8375)。CV2 /capture
+                # 给的是全帧坐标，必须乘 frame_scale 换算到截图帧，否则点击偏移
+                # (实测 1280x1280 点 (32,355) 落到 (38,424))。
+                fs = (st or {}).get('frame_scale') \
+                    if isinstance(st, dict) else None
+                if fs and fs != 1.0:
+                    x, y = x * fs, y * fs
             except Exception:
                 pass
         return self.tool('click', {'pid': pid, 'window_id': win, 'x': x,
@@ -356,19 +364,32 @@ class WeChat:
             time.sleep(2)
         return None
 
-    def search_and_open(self, name, search_box=(683, 70), result=(207, 180),
+    def search_and_open(self, name, search_box=None, result=None,
                         template_path=None):
         """搜索小程序并打开（搜索框→键入→回车→点结果→带前）。返回新窗 dict。
 
         实测（2026-12-29 京通）：键入名称 + 回车比点'使用过'历史可靠（能搜到
-        未用过的）。search_box/result 为 900x1280 窗口本地像素，其他分辨率用
-        VLM /capture 现定位或 layout.json 公式。
+        未用过的）。search_box/result 为窗口本地像素；默认 None → 按当前分辨率
+        从 config/layout_<res>.json 读 mp_search（search_box/result_first），
+        无配置则回退 900x1280 实测 (683,70)/(207,180)。
         """
         mp = self.find_window(app='WeChatAppEx')
         if not mp:
             mp = self.open_miniprogram(template_path)
             if not mp:
                 return None
+        # 按分辨率读 mp_search（config/layout_<res>.json）
+        if search_box is None or result is None:
+            try:
+                res = '%dx%d' % (mp.get('width', 0), mp.get('height', 0))
+                cfg = json.load(open('config/layout_%s.json' % res))
+                ms = cfg.get('mp_search') or {}
+                search_box = search_box or tuple(ms['search_box'])
+                result = result or tuple(ms['result_first'])
+            except Exception:
+                pass
+        search_box = search_box or (683, 70)
+        result = result or (207, 180)
         self.get_window_state(mp['pid'], mp['window_id'])
         self.click(mp['pid'], mp['window_id'], *search_box)
         time.sleep(1)

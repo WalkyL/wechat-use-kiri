@@ -314,10 +314,10 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 # -> {"ok":true,"size":"1024x1280","note":"微信已重启; 若出现登录确认窗需点一次'登录'恢复"}
 ```
 
-- 允许值：`1024x768`、`1280x1024`、`1024x1280`、`900x1280`。
+- 允许值：`1024x768`、`1280x1024`、`1024x1280`、`900x1280`、`1280x1280`。
 - **换分辨率 = 重启 wechat 容器 = 重启微信**：Xvfb/Xvnc 尺寸启动时锁死，只能重建生效。微信数据卷保留，**不会丢登录**：重启后弹"登录确认窗"，agent 点一次绿"登录"即恢复（非扫码，已实测 768→1280→768 往返闭环）。
 - 宿主脚本 `./set_resolution.sh 1280x800` 等价（改 `.env` 的 `DISPLAY_WIDTH/HEIGHT` + `CUA_VLM_SIZE`，重启 wechat + cua-spacesd；路径可移植，容器内用 `RESOLUTION_DIR`，宿主用脚本所在目录）。
-- 切分辨率后**模板/几何常量需按新尺寸重新裁剪**（`config/layout_*.json`、`templates/`），VLM 定位用几何锚点而非缩放。
+- 切分辨率后**布局常量按新尺寸**（`config/layout_<res>.json`；图标模板 36px 一套共享、跨分辨率通用，无需重新裁剪）。**cua-driver click 坐标是 get_window_state 截图帧**——>1.15MP 被缩放（1280×1280 frame_scale=0.8375），CV2 /capture 给的是全帧坐标，须乘 frame_scale 再 click（wxlib.click 已自动处理；裸 MCP click 需自己换算）。
 
 ## 9.2 白屏根因 + shm 修复 + 小程序搜索（固化，2026-12-29）
 
@@ -325,7 +325,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 
 **修复**：compose `wechat` 服务 `shm_size: 128m`（**128MB 是确认可用下限**——实测 512/192/128MB 京通均加载；**96MB 与 64MB 必白屏**（96M 白屏 + 新 dmp））。改后 `docker compose up -d wechat cua-spacesd` 重建（登录确认窗点"登录"恢复，非扫码）；验证 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm`（应 128M）。
 
-**小程序搜索流程（固化）**：点侧栏小程序图标（cv2 模板 `templates/shared/wx_side_06_miniprogram_off.png` 或几何 (32,355)@900×1280）→ 新窗被盖 → `bring_to_front` → 搜索框（900×1280 (683,70)）→ `clipboard_write(名称)` + `hotkey ctrl+v`（前台）→ `hotkey Return` → 结果页 → 点首项卡（900×1280 (207,180)）→ 新窗（title=名称）→ `bring_to_front` → capture 确认（重要提示弹窗/内容=加载；白屏=shm 不足，先恢复 SOP）。
+**小程序搜索流程（固化）**：点侧栏小程序图标（cv2 模板 `templates/shared/wx_side_06_miniprogram_off.png` 或几何 (32,355)@900×1280）→ 新窗被盖 → `bring_to_front` → 搜索框（900×1280 (683,70)；其他分辨率 `config/layout_<res>.json` 的 `mp_search.search_box`，如 1280×1280 (1068,67)）→ `clipboard_write(名称)` + `hotkey ctrl+v`（前台）→ `hotkey Return` → 结果页 → 点首项卡（900×1280 (207,180)；1280×1280 为 (283,175)，见 `layout_<res>.json` 的 `mp_search.result_first`）→ 新窗（title=名称）→ `bring_to_front` → capture 确认（重要提示弹窗/内容=加载；白屏=shm 不足，先恢复 SOP）。
 
 **固化功能库**：`wxlib.py`（仓库根，agent 无关，token 走 `CUA_ENV_TOKEN`）——`WeChat` 类封装 `open_miniprogram` / `search_and_open` / `login_recover` / `bring_to_front` / `capture` / `is_white` / `cv_locate` / `resolution` / `lock`；`shm_bytes` / `crash_count`（需 host_exec）。方法学见 SKILL.md。
 

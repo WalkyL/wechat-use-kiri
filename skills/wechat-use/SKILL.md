@@ -151,11 +151,11 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 分辨率两处**必须同步**：`DISPLAY_WIDTH`/`DISPLAY_HEIGHT`（compose `wechat`，Xvfb）+ `CUA_VLM_SIZE`（`.env`，桥截图/VLM prompt）。**启动时选**：主机 `./set_resolution.sh 1280x1024`（改 `.env` 三处 + 重启 wechat + cua-spacesd）。**副作用**：重启 wechat（微信重启）；数据卷保留、登录自动恢复——重启出"登录确认窗"（账号已识别，点"登录"即恢复，非扫码；实测连续 4 次重启全恢复）。
 
 **实测规律（跨分辨率通用）**：
-- **模板通用**：左边栏图标 36×36 **固定像素不随分辨率缩放**——1024×768 模板在 1280×1024/1024×1280/900×1280 匹配 **score=1.0000** → **一套模板**（`templates/shared/wx_side_*.png`）。
+- **模板通用**：左边栏图标 36×36 **固定像素不随分辨率缩放**——1024×768 模板在 1280×1024/1024×1280/900×1280/1280×1280 匹配 **score=1.0000** → **一套模板**（`templates/shared/wx_side_*.png`）。
 - **布局公式**（`config/layout.json`）：`icon_x=14`、`icon_size=36`；顶部 6 个中心 y **固定** `[121,168,213,260,307,355]`；底部 2 个 = `H-84`/`H-34`。每分辨率实测：`config/layout_<res>.json`。
 - **agent 零调**：启动 → 桥 `GET /health` 的 `size` → layout.json 公式生成 `centers_y` + shared 模板 → 直接定位（不费劲调）。
-- **cua-driver（MCP）自适应无需改**；桥自动读 `CUA_VLM_SIZE`。
+- **cua-driver（MCP）click 坐标是 get_window_state 截图帧**：大屏（>1.15MP，如 1280×1280）截图被缩放（frame_scale=0.8375），CV2 /capture 给的是全帧坐标，**须乘 frame_scale 再 click**（wxlib.click 已自动处理；裸 MCP click 需自己换算，否则点偏——实测 1280×1280 点 (32,355) 落到 (38,424)）。**桥**自动读 `CUA_VLM_SIZE`。
 
-**agent 请求分辨率**：`POST http://192.168.1.35:3214/resolution {"size":"1024x1280"}`（Bearer 同 `CUA_ENV_TOKEN`；白名单 4 个，其他 422；`resolution-ctl` 容器只挂宿主 `docker.sock`、走 Docker Engine API 重建 wechat+cua-spacesd，**不依赖宿主 systemd/docker CLI，任何 Docker 主机 `docker compose up -d` 即起**）→ 等 ~45s → **点一次"登录"确认**（优先 AT-SPI `[1] push button "登录"`；**AT-SPI degraded 时用坐标 click，窗口本地 (140,300)**，foreground click）→ `/health` 的 `size` 验证 → layout.json 公式定位。`GET /resolution` 查当前。
+**agent 请求分辨率**：`POST http://192.168.1.35:3214/resolution {"size":"1024x1280"}`（Bearer 同 `CUA_ENV_TOKEN`；白名单 5 个，其他 422；`resolution-ctl` 容器只挂宿主 `docker.sock`、走 Docker Engine API 重建 wechat+cua-spacesd，**不依赖宿主 systemd/docker CLI，任何 Docker 主机 `docker compose up -d` 即起**）→ 等 ~45s → **点一次"登录"确认**（优先 AT-SPI `[1] push button "登录"`；**AT-SPI degraded 时用坐标 click，窗口本地 (140,300)**，foreground click）→ `/health` 的 `size` 验证 → layout.json 公式定位。`GET /resolution` 查当前。
 
-**已验证 4 分辨率**：1024×768（默认）、1280×1024、1024×1280、900×1280。
+**已验证 5 分辨率**：1024×768（默认）、1280×1024、1024×1280、900×1280、**1280×1280**。

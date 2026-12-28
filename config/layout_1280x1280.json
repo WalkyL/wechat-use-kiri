@@ -1,0 +1,17 @@
+{
+  "resolution": "1280x1280",
+  "window": { "x": 0, "y": 0, "w": 1280, "h": 1280 },
+  "sidebar": {
+    "icon_x": 14,
+    "icon_size": 36,
+    "icon_pitch": 48,
+    "centers_y": [121, 168, 213, 260, 307, 355, 1196, 1246],
+    "templates": "templates/shared/wx_side_*.png"
+  },
+  "mp_search": {
+    "search_box": [1068, 67],
+    "result_first": [283, 175]
+  },
+  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
+  "note": "1280x1280 实测 (2026-12-29): 共享模板 score=1.0000 (36px 固定跨分辨率); 顶部 6 中心 y 固定 [121..355]; 底部 2 = H-84/H-34 = 1196/1246; icon_x 恒 14; 小程序面板右上'搜索'=[1068,67], 搜索首结果=[283,175]; cua-driver click 坐标是 get_window_state 截图帧, 1280x1280 frame_scale=0.8375 需乘换算"
+}
