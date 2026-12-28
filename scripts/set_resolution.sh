@@ -4,6 +4,13 @@
 # 用法: ./set_resolution.sh 1280x800     (默认 1024x768)
 set -euo pipefail
 
+SKIP=0
+while [ "$#" -gt 0 ] && [ "${1#-}" != "$1" ]; do
+    case "$1" in
+        -y|--yes) SKIP=1; shift ;;
+        *) break ;;
+    esac
+done
 RES="${1:-1024x768}"
 W="${RES%x*}"; H="${RES#*x}"
 if ! [[ "$W" =~ ^[0-9]+$ ]] || ! [[ "$H" =~ ^[0-9]+$ ]] || [ -z "$W" ] || [ -z "$H" ]; then
@@ -15,7 +22,9 @@ cd /home/agentdesk/wechat-use-kiri
 
 echo "!! 重启 wechat 容器以应用 Xvfb ${W}x${H}"
 echo "!! 微信会重启并重连 Xvfb; 登录大概率自动恢复 (数据卷保留), 但可能需重新扫码"
-echo "!! 继续请在 5 秒内 Ctrl-C 取消 ..."; sleep 5
+if [ "$SKIP" != "1" ]; then
+    echo "!! 继续请在 5 秒内 Ctrl-C 取消 ..."; sleep 5
+fi
 
 set_env() {  # set_env KEY VALUE
     local k="$1" v="$2"
