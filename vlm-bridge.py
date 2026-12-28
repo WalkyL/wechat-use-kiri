@@ -22,10 +22,20 @@ is set and CUA_VLM_REQUIRE_TOKEN=1):
     GET  /health                 -> {"ok": true, "configured": bool}
     POST /vlm/describe           {"query": "..."} -> {"text": "...", "model": "..."}
     POST /vlm/ground             {"query": "..."} -> {"elements": [...], "raw": "..."}
+    POST /vlm/locate             {"query": "...", "templates": ["<base64 png>", ...]}
+                                 -> {"templates": [...], "raw": "...", "model": "..."}
 
 The /vlm/ground prompt asks the VLM for a JSON array of visible elements with
 absolute pixel boxes; the response is parsed best-effort and the raw text is
-kept in "raw".
+kept in "raw". The /vlm/locate endpoint is the template-input surface: it
+captures the live desktop and appends each reference template (base64 PNG or
+data:image URI) after it, then asks the VLM to locate every template in the
+live screenshot. It returns one bbox per template:
+
+    {"template": <0-based index>, "found": bool, "x": int, "y": int,
+     "w": int, "h": int}
+
+Coordinates are absolute pixels of the captured screenshot (origin top-left).
 """
 
 import base64
@@ -83,11 +93,10 @@ def capture():
             pass
 
 
-def vlm(query, image_png, mode):
+def vlm(query, images_png, mode):
     """Call the external VLM; return its text answer."""
     if not VLM_URL or not VLM_MODEL:
         raise RuntimeError("CUA_VLM_URL / CUA_VLM_MODEL are not configured")
-    b64 = base64.b64encode(image_png).decode()
     if mode == "ground":
         prompt = (
             "Return ONLY a JSON array of visible UI elements. Each element is "
@@ -96,15 +105,27 @@ def vlm(query, image_png, mode):
             "absolute pixels of the image, origin top-left. No prose, no code "
             "fence. Query: " + query
         )
+    elif mode == "locate":
+        prompt = (
+            "The FIRST image is a screenshot of a desktop UI. The following "
+            "images are reference templates of a target element, one per image. "
+            "Locate EACH template in the screenshot. Return ONLY a JSON array, "
+            "one object per template: {\"template\":<0-based index>,"
+            "\"found\":true|false,\"x\":<int>,\"y\":<int>,\"w\":<int>,"
+            "\"h\":<int>}. Coordinates are absolute pixels of the screenshot, "
+            "origin top-left. If a template is not visible in the screenshot "
+            "set \"found\":false. No prose, no code fence. Query: " + query
+        )
     else:
         prompt = query or "Describe this screen in detail."
+    content = [{"type": "text", "text": prompt}]
+    for png in images_png:
+        b64 = base64.b64encode(png).decode()
+        content.append({"type": "image_url",
+                        "image_url": {"url": "data:image/png;base64," + b64}})
     payload = json.dumps({
         "model": VLM_MODEL,
-        "messages": [{"role": "user", "content": [
-            {"type": "text", "text": prompt},
-            {"type": "image_url",
-             "image_url": {"url": "data:image/png;base64," + b64}},
-        ]}],
+        "messages": [{"role": "user", "content": content}],
         "temperature": 0.0,
     }).encode()
     headers = {"Content-Type": "application/json"}
@@ -149,23 +170,46 @@ def handle(handler):
         send(handler, 200, {"ok": True,
                             "configured": bool(VLM_URL and VLM_MODEL)})
         return
-    if path in ("/vlm/describe", "/vlm/ground"):
+    if path in ("/vlm/describe", "/vlm/ground", "/vlm/locate"):
         try:
             n = int(handler.headers.get("Content-Length", "0"))
             req = json.loads(handler.rfile.read(n).decode() or "{}")
         except (ValueError, TypeError):
             send(handler, 400, {"error": "bad json"})
             return
-        mode = "ground" if path == "/vlm/ground" else "describe"
+        if path == "/vlm/locate":
+            tpl = req.get("templates") or []
+            if not isinstance(tpl, list) or not tpl:
+                send(handler, 400, {"error": "templates must be a non-empty list"})
+                return
+            imgs = []
+            for t in tpl:
+                if not isinstance(t, str) or not t:
+                    send(handler, 400,
+                         {"error": "each template must be a base64 string"})
+                    return
+                if t.startswith("data:"):
+                    t = t.split(",", 1)[1]
+                try:
+                    imgs.append(base64.b64decode(t))
+                except (ValueError, TypeError):
+                    send(handler, 400, {"error": "template is not valid base64"})
+                    return
+            mode = "locate"
+        else:
+            imgs = None
+            mode = "ground" if path == "/vlm/ground" else "describe"
         try:
             img = capture()
-            text = vlm(str(req.get("query", "")), img, mode)
+            images = [img] + (imgs if imgs else [])
+            text = vlm(str(req.get("query", "")), images, mode)
         except Exception as e:  # noqa: BLE001 - report any capture/VLM error
             send(handler, 502, {"error": str(e)})
             return
-        if mode == "ground":
+        if mode in ("ground", "locate"):
             elems = parse_elements(text)
-            send(handler, 200, {"elements": elems if elems is not None else [],
+            key = "templates" if mode == "locate" else "elements"
+            send(handler, 200, {key: elems if elems is not None else [],
                                 "raw": text, "model": VLM_MODEL})
         else:
             send(handler, 200, {"text": text, "model": VLM_MODEL})
