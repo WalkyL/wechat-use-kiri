@@ -1,0 +1,127 @@
+---
+name: wechat-use
+description: 操作微信（PC 版 + 小程序）的自动化方法论 —— 容器通道（MCP :3211 + VLM 桥 :3213 + Lock :5802）、截图/点击/输入、VLM 读图、判页/定位、安全红线。使用微信小程序（如北京海淀医院、北京普惠健康保、京通/进京证）抓取/上传前必须完整阅读本 skill；任何 cua 操作微信前都要遵守。
+whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、WeChatAppEx 容器、公众号会话、小程序内抓取/上传/导航），或引用本项目微信自动化脚本时。
+---
+
+# 微信自动化使用规范（wechat-use，容器通道）
+
+> 适用范围：微信 PC 客户端（Electron）+ 微信小程序（`WeChatAppEx` 容器）的
+> 截图、点击、输入、VLM 读图、判页、定位、导航。**操作微信前必须先读本 skill。**
+>
+> 环境：远程 Linux 主机 `192.168.1.35`；微信跑 `wechat` 容器 Xvfb `:0`，屏幕 **1024×768**；
+> GUI 经 MCP `:3211/mcp`；VLM 经 HTTP 桥 `:3213`；单持有者租约 Lock `:5802`。
+> 详细参数/接入步骤见 **`docs/container-connection.md`**（仓库 `WalkyL/wechat-use-kiri`）。
+
+## 0. 关键前提（为什么只能截图+VLM）
+
+微信小程序是 `WeChatAppEx` 容器（`/opt/wechat/RadiumWMPF/runtime/WeChatAppEx`），**不是浏览器**：
+
+- **cua-driver 读不到小程序内容**：`get_window_state` 返回 `AT-SPI was unavailable`（degraded，只有窗口元数据，无子树）。
+- **无 CDP 端口**：微信主进程无 `--remote-debugging-port`，`browser_*` 无法 attach。
+- **结论**：读内容只能 **截图 + VLM 读图**，不能靠 AT-SPI / CDP。点击可靠通道是 **MCP `click`**（窗口像素坐标或 `element_token`）。
+
+## 1. 通道（动作层，容器）
+
+| 用途 | 通道 | 说明 |
+|---|---|---|
+| 截图 | VLM 桥 `GET /capture`（Bearer） | ffmpeg x11grab 抓 `:0`，**可靠 1024×768**（MCP get_window_state 截图受限，见附录 A） |
+| 点击 | MCP `click`（`x/y` 窗口本地像素 / `element_token`） | 坐标以窗口截图左上原点为准 |
+| 中文输入 | MCP `clipboard_write(text)` + `press_key('v',['ctrl'])` | **CJK 必须走剪贴板**；MCP **无 `hotkey` 工具** |
+| 键盘 | MCP `press_key`（`key` + `modifiers`） | Return / Down / ctrl+v 等 |
+| 窗口 | MCP `list_windows`（每轮现找，禁止硬编码） | 容器重建会换 window_id |
+| 滚轮 | MCP `scroll`（`x,y,deltaLinesX,deltaLinesY`） | 正数显示上方/左侧 |
+| VLM | HTTP 桥 `:3213` `/vlm/describe` `/vlm/ground` `/vlm/locate` | 独立 HTTP（**不经 MCP**），Bearer token |
+
+- **CJK 红线**：一切中文文本（搜索词、姓名、科室、地址）必须 `clipboard_write(text)` → `press_key('v',['ctrl'])`。
+- **窗口纪律**：每轮 `list_windows({app:'wechat'})` 现找 `window_id`/`pid`；点击前**同帧截图**（`get_window_state`）再 `click`。
+
+### 1.1 锁封包（必须，防 agent 互相打断）
+
+容器只有**一个桌面**（微信窗口 + 小程序都在 Xvfb `:0` 1024×768）。**任何微信操作必须在锁内（封包）**——否则两个 agent（如「进京证」+「海淀医院」）并发就是同一个桌面，互相打断、全乱。
+
+- **一个 agent、一个任务 = 一把锁**：`wechat_lock_acquire(holder="<agent名>", ttl=600)`（**默认 TTL 600s = 10 分钟**）→ 整个操作序列 → `wechat_lock_release(holder)`；**不要每步单独拿/放锁**（中途释放会漏进另一个 agent）。
+- **长任务续锁**：锁内每 ~500s `wechat_lock_renew(holder)`（同一 holder）；不续则 TTL 到期自动释放。
+- **冲突**：acquire 返回 `ok:false`（他人持有）→ 等待重试，**不绕过锁盲操作**；你的租约丢（409）→ 立即停止操作。
+- 代码版：`cua_conn.py::Lock(holder, ttl=600).held()`（`with` 自动 acquire→release，冲突按 5s 重试）。
+
+## 2. 截图通道（容器）
+
+- **主通道 = 桥 `GET /capture`**：`curl -H "Authorization: Bearer $CUA_ENV_TOKEN" http://192.168.1.35:3213/capture` → `{png:base64, size:"1024x768"}`（ffmpeg x11grab 抓 `:0`，可靠）。**判页/定位用这张图**。
+- MCP `get_window_state` 的 **AT-SPI 树可用**（`query`/`since`），但**内置截图在容器重启后 `Permission denied (os error 13)`**（附录 A，cua-driver XSHM 跨容器）——**不要依赖**。
+- `click` 的 x/y 基于 `/capture` 的 1024×768 像素（微信窗口全屏，窗口像素 = 桌面像素）。
+
+## 3. VLM 读图（读字段 + 判页）
+
+- 桥：`http://192.168.1.35:3213`；模型 `qwen/qwen3-vl-8b`（主机 `.env` 的 `CUA_VLM_MODEL`；LM Studio `http://192.168.1.24:1234/v1`）。
+- 端点：`/vlm/describe {query}` → `{text,model}`；`/vlm/ground {query}` → `{elements,raw,model}`；`/vlm/locate {query, templates:[b64], anchors?}` → `{templates:[{template,found,x0,y0,x1,y1}],raw,model}`。
+- **定位精度结论（实测，写 agent 前必读）**：
+  - **`cv2.matchTemplate`（阈值 0.62）= 坐标定位唯一精确路径**：微信左边栏 8 图标 8/8，score 0.997–1.000，偏差 (0,0)。
+  - VLM 单目标 + 几何锚定 + 角点格式：x 准（±8），y 偏 **+18**（可校准）。
+  - **多模板批量 → y 等距幻觉**（72px / 55-64px 步长）——**禁止批量定位**。
+  - fara 语义识别强（找到控件）但 y 偏 +34；**坐标点击不用 fara**。
+- **fara 输出坑**：LM Studio 把答案放 `reasoning_content`；桥已发 `reasoning_effort:"none"` 让答案进 `content`，并 fallback 读 `reasoning_content` + 容错 JSONL（`}}]` 尾巴）。
+- **坐标格式**：用**角点 `x0/y0/x1/y1`**（`w/h` 会被模型当成图标间距）。
+- **锚定 prompt 要点**：给几何（"列的 x 约 32，图标高约 36，垂直间距约 48，最上一个中心 y 约 121"），单目标定位；**多模板不加锚定 = 幻觉**。
+
+## 4. 判页（"什么情况才是进入正确的页面"）
+
+- 确定性判定 = 正锚点 `pos` 命中 ≥ `min_hit` 且 负锚点 `neg` 均不命中 且（可选）几何校验 `geo`。
+- 几何 `geo=True`：要求是 mp 面板窗（几何固定不依赖窗名）；弹窗设 `geo=False`。
+- VLM 只提供锚点子串，**不做"是不是该页"的模糊判断**——正/负锚点 + 几何全部由 host 确定性判定。
+- 示例：`login = {pos:["手机号验证登录","获取验证码"], neg:["被保险人"], min_hit:1, geo:True}`。
+
+## 5. 小程序页面结构速查
+
+- 页面分区（海淀医院首页）：**门诊服务 → 住院服务 → 便民服务**。门诊服务 8 入口：门诊缴费、门诊发票、检查预约、线上报到、门诊病历、药品处方、就诊排队、报告查询。
+- 就诊记录页：标题"就诊记录"，有"挂号记录/预约记录"页签，卡片含"就诊科室/建议时间/医事服务费/就诊"。
+- 上传影像资料页栏顺序（普惠健康保）：证件 → 银行账户 → 住院票据及清单（*就诊病历 / *医疗费用票据原件 / *医保结算费用清单 / *医疗费用明细清单 / 检查及检验报告 / 第三方费用补偿原始凭证）→ 其他材料；底部固定"暂存 / 提交材料"。
+- 上传类目**硬上限 30 张**：栏满 30 张后相机框**自动消失**；未满时相机框在下一空位。单次批量上限 9 张 → 30 张需 9/9/9/3。
+
+## 6. 导航与滚动（容器）
+
+- 列表页滚动：`scroll(x, y, deltaLinesX=0, deltaLinesY=3)`（下滚）。**每步截屏确认，禁止盲点**。
+- 卡片定位：**cv2 模板匹配**（阈值 0.62，去重半径 40px，排序 `(y//40, x)`）；或蓝钮像素检测（`b>170 & r<90 & 90<g<180`）行投影找按钮段。
+- 点击卡片"查看详情"：按钮中心。**点击前必须截图确认按钮可见**。
+
+## 7. 安全红线（不可违反）
+
+- **WeChat 登录不可丢失**：**禁止重启 `wechat` 容器**、禁止杀微信进程、禁止 `wmctrl -ic`（触发登出确认框；若弹出，在确认框取消按钮处点取消）。**唯一受控例外 = §9 分辨率切换**（必须重启 wechat 才能生效，数据卷保留、登录确认窗点"登录"自动恢复，非扫码，已实测）。
+- 窗口 id 每次开关面板/容器重建都会变，**禁止硬编码**；用 `list_windows` 每轮动态解析。
+- 提交为**不可逆操作**：点"提交材料"只是弹确认浮层，点"我已知晓，确定报案"才真正提交；点前须确认四栏材料完整性全绿。
+- 反欺诈声明必须人工确认，不可跳过。
+
+## 8. 复用清单（容器版，不要重复造轮子）
+
+| 用途 | 复用 |
+|---|---|
+| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含），token 走 `CUA_ENV_TOKEN` |
+| 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量 |
+| VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
+| 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |
+| 单持有者租约 | `wechat_lock_acquire/renew/release/status`（DSH 工具）或 HTTP `:5802` |
+| 接入文档 | `docs/container-connection.md`（仓库 `WalkyL/wechat-use-kiri`） |
+
+**原则**：新增类目/页面 → 改模板/阈值/几何常量，**不新写循环**；历史 VM 通道脚本（`im_api`、`vm_exec.py`、`loc487.py`、`xdotool` 直调）不再用于容器。
+
+## 附录 A：MCP 截图受限 + 桥 `/capture` 替代
+
+**现象**：`get_window_state` 截图 → `Capture error: Permission denied (os error 13)`（容器/`cua-spacesd` 重启后）。
+**根因**：cua-driver（cua-spacesd）与 wechat 的 Xvfb `:0` **跨容器**，MIT-SHM（`XShmGetImage`）用的 `/dev/shm` 不共享（docker 每容器独立 shm）→ XSHM 截图 EACCES 且不回退；wechat 内无抓图工具（ffmpeg/xwd/import 缺）。
+**替代（已验证）**：桥 `GET /capture`（ffmpeg x11grab 走 XGetImage，**1024×768 可靠**）——**截图用 `/capture`，不用 MCP 截图**。
+**重建失败修复**：cua-spacesd 报 `libXtst.so.6: cannot open shared object file`（Exited 127）→ Dockerfile.vlm 的 apt 加 **`libxtst6`**。
+**红线**：只重建 `cua-spacesd`；**不重启 `wechat`**（丢登录）。
+
+## 9. 多分辨率启动
+
+分辨率两处**必须同步**：`DISPLAY_WIDTH`/`DISPLAY_HEIGHT`（compose `wechat`，Xvfb）+ `CUA_VLM_SIZE`（`.env`，桥截图/VLM prompt）。**启动时选**：主机 `./set_resolution.sh 1280x1024`（改 `.env` 三处 + 重启 wechat + cua-spacesd）。**副作用**：重启 wechat（微信重启）；数据卷保留、登录自动恢复——重启出"登录确认窗"（账号已识别，点"登录"即恢复，非扫码；实测连续 4 次重启全恢复）。
+
+**实测规律（跨分辨率通用）**：
+- **模板通用**：左边栏图标 36×36 **固定像素不随分辨率缩放**——1024×768 模板在 1280×1024/1024×1280/900×1280 匹配 **score=1.0000** → **一套模板**（`templates/shared/wx_side_*.png`）。
+- **布局公式**（`config/layout.json`）：`icon_x=14`、`icon_size=36`；顶部 6 个中心 y **固定** `[121,168,213,260,307,355]`；底部 2 个 = `H-84`/`H-34`。每分辨率实测：`config/layout_<res>.json`。
+- **agent 零调**：启动 → 桥 `GET /health` 的 `size` → layout.json 公式生成 `centers_y` + shared 模板 → 直接定位（不费劲调）。
+- **cua-driver（MCP）自适应无需改**；桥自动读 `CUA_VLM_SIZE`。
+
+**agent 请求分辨率**：`POST http://192.168.1.35:3214/resolution {"size":"1024x1280"}`（Bearer 同 `CUA_ENV_TOKEN`；白名单 4 个，其他 422；`resolution-ctl` 容器只挂宿主 `docker.sock`、走 Docker Engine API 重建 wechat+cua-spacesd，**不依赖宿主 systemd/docker CLI，任何 Docker 主机 `docker compose up -d` 即起**）→ 等 ~45s → **点一次"登录"确认**（优先 AT-SPI `[1] push button "登录"`；**AT-SPI degraded 时用坐标 click，窗口本地 (140,300)**，foreground click）→ `/health` 的 `size` 验证 → layout.json 公式定位。`GET /resolution` 查当前。
+
+**已验证 4 分辨率**：1024×768（默认）、1280×1024、1024×1280、900×1280。
