@@ -45,4 +45,4 @@ docker compose up -d cua-spacesd
 echo "== done: Xvfb ${W}x${H}, CUA_VLM_SIZE=${RES} =="
 echo "验证:  docker compose ps wechat | grep -q Up && echo 'wechat Up'"
 echo "      或 MCP list_windows 看微信窗口实际尺寸 (可能 ≠ Xvfb, 需对齐 CUA_VLM_SIZE)"
-echo "!! 模板/几何常量需按 ${RES} 重新裁剪 (见 CONTAINER_CHANNEL.md §8 分辨率)"
+echo "!! 模板/几何常量需按 ${RES} 重新裁剪 (见 docs/container-connection.md §9.1)"
