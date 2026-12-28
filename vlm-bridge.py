@@ -93,10 +93,14 @@ def capture():
             pass
 
 
-def vlm(query, images_png, mode):
+def vlm(query, images_png, mode, anchors=""):
     """Call the external VLM; return its text answer."""
     if not VLM_URL or not VLM_MODEL:
         raise RuntimeError("CUA_VLM_URL / CUA_VLM_MODEL are not configured")
+    try:
+        vw, vh = (int(v) for v in VLM_SIZE.split("x", 1))
+    except (ValueError, AttributeError):
+        vw = vh = 0
     if mode == "ground":
         prompt = (
             "Return ONLY a JSON array of visible UI elements. Each element is "
@@ -112,9 +116,12 @@ def vlm(query, images_png, mode):
             "Locate EACH template in the screenshot. Return ONLY a JSON array, "
             "one object per template: {\"template\":<0-based index>,"
             "\"found\":true|false,\"x\":<int>,\"y\":<int>,\"w\":<int>,"
-            "\"h\":<int>}. Coordinates are absolute pixels of the screenshot, "
-            "origin top-left. If a template is not visible in the screenshot "
-            "set \"found\":false. No prose, no code fence. Query: " + query
+            "\"h\":<int>}. Coordinates are absolute pixels of the screenshot "
+            "(%d pixels wide, %d pixels tall), origin top-left. "
+            "If a template is not visible in the screenshot set "
+            "\"found\":false. No prose, no code fence. " % (vw, vh)
+            + ("Known layout: " + anchors + ". " if anchors else "")
+            + "Query: " + query
         )
     else:
         prompt = query or "Describe this screen in detail."
@@ -127,6 +134,9 @@ def vlm(query, images_png, mode):
         "model": VLM_MODEL,
         "messages": [{"role": "user", "content": content}],
         "temperature": 0.0,
+        # LM Studio: put the answer in content (not reasoning_content) so the
+        # bridge sees it directly; verified compatible with qwen3-vl-8b/fara.
+        "reasoning_effort": "none",
     }).encode()
     headers = {"Content-Type": "application/json"}
     if VLM_TOKEN:
@@ -224,7 +234,11 @@ def handle(handler):
         try:
             img = capture()
             images = [img] + (imgs if imgs else [])
-            text = vlm(str(req.get("query", "")), images, mode)
+            anch = req.get("anchors", "")
+            if isinstance(anch, list):
+                anch = "; ".join(str(a) for a in anch)
+            text = vlm(str(req.get("query", "")), images, mode,
+                       anchors=str(anch or ""))
         except Exception as e:  # noqa: BLE001 - report any capture/VLM error
             send(handler, 502, {"error": str(e)})
             return
