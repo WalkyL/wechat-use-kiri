@@ -115,8 +115,10 @@ def vlm(query, images_png, mode, anchors=""):
             "images are reference templates of a target element, one per image. "
             "Locate EACH template in the screenshot. Return ONLY a JSON array, "
             "one object per template: {\"template\":<0-based index>,"
-            "\"found\":true|false,\"x\":<int>,\"y\":<int>,\"w\":<int>,"
-            "\"h\":<int>}. Coordinates are absolute pixels of the screenshot "
+            "\"found\":true|false,\"x0\":<int>,\"y0\":<int>,\"x1\":<int>,"
+            "\"y1\":<int>} where (x0,y0) is the top-left corner and "
+            "(x1,y1) the bottom-right corner of the matched region. "
+            "Coordinates are absolute pixels of the screenshot "
             "(%d pixels wide, %d pixels tall), origin top-left. "
             "If a template is not visible in the screenshot set "
             "\"found\":false. No prose, no code fence. " % (vw, vh)
