@@ -204,6 +204,15 @@ def handle(handler):
         send(handler, 200, {"ok": True,
                             "configured": bool(VLM_URL and VLM_MODEL)})
         return
+    if path == "/capture":
+        try:
+            img = capture()
+        except Exception as e:  # noqa: BLE001
+            send(handler, 502, {"error": str(e)})
+            return
+        send(handler, 200, {"png": base64.b64encode(img).decode(),
+                            "size": VLM_SIZE})
+        return
     if path in ("/vlm/describe", "/vlm/ground", "/vlm/locate"):
         try:
             n = int(handler.headers.get("Content-Length", "0"))
