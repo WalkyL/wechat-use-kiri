@@ -1,0 +1,17 @@
+# resolution-ctl 容器: agent 请求分辨率的控制端点 (POST /resolution)。
+#
+# 基镜像用栈内已有的 wechat-use-cua-spacesd (含 python3), 不依赖外网基镜像
+# (有些主机的镜像源拉不到 debian/python/docker:cli, 但本栈自身镜像一定已构建)。
+# 通过宿主 docker.sock 的 Docker Engine API 重建兄弟容器 (wechat / cua-spacesd)
+# 使新 env 生效 (见 resolution_ctl.py, 仅标准库); 栈目录挂到 /srv 读写 .env。
+#
+# 可移植: 别的主机上 docker compose up -d 即起; 宿主 docker socket 路径用 .env
+# 的 DOCKER_SOCK 参数化 (默认标准 /var/run/docker.sock)。
+FROM wechat-use-cua-spacesd:0.1vlm
+
+COPY resolution_ctl.py /app/resolution_ctl.py
+
+EXPOSE 3214
+ENV RESOLUTION_DIR=/srv
+ENTRYPOINT []
+CMD ["python3", "/app/resolution_ctl.py"]

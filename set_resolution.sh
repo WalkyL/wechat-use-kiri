@@ -12,12 +12,16 @@ while [ "$#" -gt 0 ] && [ "${1#-}" != "$1" ]; do
     esac
 done
 RES="${1:-1024x768}"
+
+# 可移植: 容器内 = RESOLUTION_DIR (compose 挂载点); 宿主 = 脚本所在目录
+DIR="${RESOLUTION_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+PROJECT="${COMPOSE_PROJECT:-$(basename "$DIR")}"
 W="${RES%x*}"; H="${RES#*x}"
 if ! [[ "$W" =~ ^[0-9]+$ ]] || ! [[ "$H" =~ ^[0-9]+$ ]] || [ -z "$W" ] || [ -z "$H" ]; then
     echo "usage: $0 <WxH>  (e.g. 1280x800)"; exit 1
 fi
 
-cd /home/agentdesk/wechat-use-kiri
+cd "$DIR"
 [ -f .env ] || { echo ".env not found"; exit 1; }
 
 echo "!! 重启 wechat 容器以应用 Xvfb ${W}x${H}"
@@ -39,6 +43,6 @@ sleep 15
 docker compose up -d cua-spacesd
 
 echo "== done: Xvfb ${W}x${H}, CUA_VLM_SIZE=${RES} =="
-echo "验证:  docker exec wechat-use-kiri-wechat-1 sh -c 'xdpyinfo 2>/dev/null | grep dimensions'"
+echo "验证:  docker compose ps wechat | grep -q Up && echo 'wechat Up'"
 echo "      或 MCP list_windows 看微信窗口实际尺寸 (可能 ≠ Xvfb, 需对齐 CUA_VLM_SIZE)"
 echo "!! 模板/几何常量需按 ${RES} 重新裁剪 (见 CONTAINER_CHANNEL.md §8 分辨率)"

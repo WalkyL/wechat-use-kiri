@@ -1,3 +1,5 @@
+name: wechat-use-kiri
+
 services:
   webrtc:
     # In-container WebRTC publisher for the WeChat desktop (see Dockerfile.webrtc).
@@ -67,6 +69,30 @@ services:
       CUA_VLM_REQUIRE_TOKEN: ${CUA_VLM_REQUIRE_TOKEN:-1}
     volumes:
       - tmpdir:/tmp
+  resolution-ctl:
+    # agent 请求分辨率: POST /resolution (端口 3214). 基镜像 = 栈内已有的
+    # wechat-use-cua-spacesd (含 python3), 不依赖外网基镜像. docker CLI + compose
+    # 插件由宿主挂载, 通过 docker.sock 重启兄弟容器 (wechat / cua-spacesd);
+    # 栈目录挂到 /srv 读写 .env. 可移植: 宿主 CLI/插件/socket 路径用 .env 的
+    # DOCKER_CLI_BIN / DOCKER_CLI_PLUGINS / DOCKER_SOCK 参数化.
+    build:
+      context: .
+      dockerfile: Dockerfile.resolutionctl
+    image: wechat-resolution-ctl:v1
+    restart: unless-stopped
+    container_name: wechat-resolution-ctl
+    ports:
+      - "3214:3214"
+    environment:
+      RESOLUTION_DIR: /srv
+      DOCKER_SOCK: /var/run/docker.sock
+    volumes:
+      - ".:/srv"
+      - "${DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock"
+    depends_on:
+      wechat:
+        condition: service_healthy
+        restart: true
   wechat:
     # Local build that layers --no-sandbox onto the published WeChat image so
     # mini-programs can open. WeChatAppEx (the mini-program renderer,
