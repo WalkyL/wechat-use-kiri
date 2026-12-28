@@ -111,6 +111,11 @@ services:
     cap_add:
       - SYS_ADMIN
       - SYS_PTRACE
+    # Increase /dev/shm from the docker default 64MB to 2GB: WeChatAppEx's
+    # SwiftShader Vulkan renderer allocates command/GPU buffers in shared
+    # memory; 64MB is too small and the renderer crashes (white screen).
+    # The host has 16GB /dev/shm and the same binary/flags work there.
+    shm_size: 512m
     # Networking: enable exactly ONE option.
     # Option 1: Host networking, when you need to import/export chat history.
     # network_mode: host
