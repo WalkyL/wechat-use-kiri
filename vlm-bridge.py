@@ -135,20 +135,42 @@ def vlm(query, images_png, mode):
                                  data=payload, headers=headers)
     with urllib.request.urlopen(req, timeout=180) as resp:
         data = json.loads(resp.read().decode())
-    return data["choices"][0]["message"]["content"]
+    msg = data["choices"][0]["message"]
+    # Reasoning models (e.g. fara) put the answer in reasoning_content and
+    # leave content empty under LM Studio; fall back so we don't drop it.
+    return (msg.get("content") or msg.get("reasoning_content") or "").strip()
 
 
 def parse_elements(text):
     """Best-effort parse of the VLM's JSON element array."""
-    m = re.search(r"\[[\s\S]*\]", text)
-    if not m:
+    if not text:
         return None
-    try:
-        val = json.loads(m.group(0))
-        if isinstance(val, list):
-            return val
-    except (ValueError, TypeError):
-        pass
+    m = re.search(r"\[[\s\S]*\]", text)
+    if m:
+        try:
+            val = json.loads(m.group(0))
+            if isinstance(val, list):
+                return val
+        except (ValueError, TypeError):
+            pass
+    # fara-style fallback: one object per line (JSONL), possibly with a
+    # trailing "}}" on the last line instead of a closing "]" (no array).
+    out = []
+    for line in text.splitlines():
+        line = line.strip().strip("`").strip()
+        if not line:
+            continue
+        try:
+            o = json.loads(line)
+            if isinstance(o, dict):
+                out.append(o)
+                continue
+        except (ValueError, TypeError):
+            pass
+        b = re.search(r'"bbox_2d"\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)', line)
+        if b:
+            out.append({"bbox_2d": [int(g) for g in b.groups()]})
+    return out if out else None
     return None
 
 
