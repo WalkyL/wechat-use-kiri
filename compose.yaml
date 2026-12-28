@@ -97,8 +97,8 @@ services:
       KEEP_APP_RUNNING: 1
       WEB_LISTENING_PORT: 5800
       VNC_LISTENING_PORT: -1
-      DISPLAY_WIDTH: 1024
-      DISPLAY_HEIGHT: 768
+      DISPLAY_WIDTH: ${DISPLAY_WIDTH:-1024}
+      DISPLAY_HEIGHT: ${DISPLAY_HEIGHT:-768}
       # Software GL: the container has no GPU; WeChat/Chromium must render with
       # llvmpipe or the window/compositor fails to come up (verified).
       LIBGL_ALWAYS_SOFTWARE: "1"

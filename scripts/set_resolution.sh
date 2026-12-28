@@ -1,0 +1,35 @@
+#!/bin/bash
+# 切换微信容器分辨率 (Xvfb + VLM 桥尺寸)。
+# 注意: 改 Xvfb 必须重启 wechat 容器 = 重启微信 —— 登录可能需重新扫码!
+# 用法: ./set_resolution.sh 1280x800     (默认 1024x768)
+set -euo pipefail
+
+RES="${1:-1024x768}"
+W="${RES%x*}"; H="${RES#*x}"
+if ! [[ "$W" =~ ^[0-9]+$ ]] || ! [[ "$H" =~ ^[0-9]+$ ]] || [ -z "$W" ] || [ -z "$H" ]; then
+    echo "usage: $0 <WxH>  (e.g. 1280x800)"; exit 1
+fi
+
+cd /home/agentdesk/wechat-use-kiri
+[ -f .env ] || { echo ".env not found"; exit 1; }
+
+echo "!! 重启 wechat 容器以应用 Xvfb ${W}x${H}"
+echo "!! 微信会重启并重连 Xvfb; 登录大概率自动恢复 (数据卷保留), 但可能需重新扫码"
+echo "!! 继续请在 5 秒内 Ctrl-C 取消 ..."; sleep 5
+
+set_env() {  # set_env KEY VALUE
+    local k="$1" v="$2"
+    grep -q "^$k=" .env && sed -i "s|^$k=.*|$k=$v|" .env || echo "$k=$v" >> .env
+}
+set_env DISPLAY_WIDTH  "$W"
+set_env DISPLAY_HEIGHT "$H"
+set_env CUA_VLM_SIZE    "${RES}"
+
+docker compose up -d wechat
+sleep 15
+docker compose up -d cua-spacesd
+
+echo "== done: Xvfb ${W}x${H}, CUA_VLM_SIZE=${RES} =="
+echo "验证:  docker exec wechat-use-kiri-wechat-1 sh -c 'xdpyinfo 2>/dev/null | grep dimensions'"
+echo "      或 MCP list_windows 看微信窗口实际尺寸 (可能 ≠ Xvfb, 需对齐 CUA_VLM_SIZE)"
+echo "!! 模板/几何常量需按 ${RES} 重新裁剪 (见 CONTAINER_CHANNEL.md §8 分辨率)"
