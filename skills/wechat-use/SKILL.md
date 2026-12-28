@@ -12,6 +12,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 > 环境：远程 Linux 主机 `192.168.1.35`；微信跑 `wechat` 容器 Xvfb `:0`，屏幕 **1024×768**；
 > GUI 经 MCP `:3211/mcp`；VLM 经 HTTP 桥 `:3213`；单持有者租约 Lock `:5802`。
 > 详细参数/接入步骤见 **`docs/container-connection.md`**（仓库 `WalkyL/wechat-use-kiri`）。
+> **非 DSH agent（Claude Code / Codex / Grok / 通用 MCP 客户端）接入**见 **`docs/mcp-clients.md`**——栈是 agent 无关的（注册 `:3211/mcp` 即可，方法学同本 skill）。
 
 ## 0. 关键前提（为什么只能截图+VLM）
 
