@@ -103,7 +103,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 **白屏（小程序自身，非崩溃页）**：点开具体小程序（如京通）后整页白屏、仅顶栏可见（标题栏 ... − ⟳ ⊙，内容全白）= **同一确定性 Chromium 致命**（渲染进程崩，同址 `0x9e53be8`）。处理同上：先地址栏 ⟳ (65,20) 恢复主页；若 ⟳ 循环/白屏不消，按步骤 6 杀 WeChatAppEx 重开。
 
-**白屏真正根因（2026-12-29 修正，覆盖上文"确定性 Chromium 致命"结论）**：容器 `/dev/shm` 太小（docker 默认 **64MB**）→ SwiftShader Vulkan 渲染进程共享内存（命令/GPU 缓冲）分配失败 → 渲染进程崩 → 整页白屏。宿主 `/dev/shm`=16G → 不崩（同二进制、同 GPU flags，唯一显著差异 = shm）。**修复**：compose `wechat` 服务加 **`shm_size: 512m`**（`/dev/shm` 512MB，够用且省内存）→ 实测京通正常加载（重要提示弹窗+内容，**不再白屏**，无新 dmp）。**注意**：改 compose 后需 `docker compose up -d wechat cua-spacesd` 重建（会重启 wechat → 登录确认窗点"登录"恢复，非扫码）；重建后 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm` 验证（应为 512M）。若再白屏 → 先按上方 ⟳ / 杀 WeChatAppEx SOP，仍不行才考虑调大 shm（2g）。
+**白屏真正根因（2026-12-29 修正，覆盖上文"确定性 Chromium 致命"结论）**：容器 `/dev/shm` 太小（docker 默认 **64MB**）→ SwiftShader Vulkan 渲染进程共享内存（命令/GPU 缓冲）分配失败 → 渲染进程崩 → 整页白屏。宿主 `/dev/shm`=16G → 不崩（同二进制、同 GPU flags，唯一显著差异 = shm）。**修复**：compose `wechat` 服务加 **`shm_size: 192m`**（`/dev/shm` 192MB 即够——实测 512MB 与 192MB 下京通均正常加载（重要提示弹窗+内容，**不再白屏**，无新 dmp）；64MB 必白屏。192M 是当前确认可用下限，再小需实测）。**注意**：改 compose 后需 `docker compose up -d wechat cua-spacesd` 重建（会重启 wechat → 登录确认窗点"登录"恢复，非扫码）；重建后 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm` 验证（应为 512M）。若再白屏 → 先按上方 ⟳ / 杀 WeChatAppEx SOP，仍不行才考虑调大 shm（2g）。
 
 **搜索小程序（VLM 定位搜索框 → 键入 → 选结果）**——在主页（入口）搜索并打开具体小程序，比硬编码图标坐标可靠（实测 2026-12-29 京通）：
 1. **VLM 定位搜索框**：模板 = `skills/wechat-use/assets/searchbox.png`（搜索框截图，229×43）。`POST /vlm/locate {"query":"定位小程序页右上角搜索框","templates":[<b64 of searchbox.png>]}`（Bearer）→ `{templates:[{found,x0,y0,x1,y1}]}` → 中心 `((x0+x1)/2, (y0+y1)/2)`。实测 900×1280 → 约 (869,54)（found 区 749,43–990,65）。
