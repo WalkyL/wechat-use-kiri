@@ -91,6 +91,8 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 **根因（实测）**：容器**无 GPU**（`/dev/dri` 未暴露，`15-check-gpu.sh` 报 no GPU/render node）→ 小程序 webview（`WeChatAppEx` / `XWeb_linux`）只能软件渲染 **ANGLE + SwiftShader**（GPU 进程 `--use-gl=angle --use-angle=swiftshader-webgl`；渲染器 `--disable-gpu-compositing --num-raster-threads=1`）→ **SwiftShader 软件 Vulkan 渲染进程间歇性崩溃**（周期多天多次，crashpad `/config/.xwechat/crashinfo/completed/*.dmp` 均为 `--type=renderer`）→ 错误 5。**非网络 / 非 OOM / 非分辨率切换引起**（容器无内存/CPU 上限，宿主 32GB 余 19GB）。**这是无 GPU 容器 + SwiftShader 软件渲染的结构性问题，会复发，非一次性。**
 
+**关联症状（同一根因，勿当网络故障）**：小程序主页/列表页**部分图标或封面灰色占位**（其余正常）。判定非网络：DNS 正常（CDN 域名解析成功）、主机/容器可达微信 CDN、多数图能加载、点 ⟳ 重载能恢复一部分且新内容在拉、**同一图标有时成有时灰**（排除单主机不通）。实质 = **渲染器崩溃中断了图片加载/解码**（在途请求被丢）。处理：点工具条 ⟳ 重载（或按下方 SOP）恢复；**不必查网**。
+
 **恢复 SOP（不重启微信，符合 §7 红线）**：
 1. **锁内**：`list_windows` 找 `app=WeChatAppEx` 窗口（全屏，取当前分辨率）拿 `pid`/`window_id`（每轮现找）。
 2. **同一 session 标签**：先 `get_window_state(pid, window_id, session:"recover")`（给坐标点击建截图绑定——否则 click 报 "No screenshot of window in this session"），再 `click(pid, window_id, x, y, session:"recover", delivery_mode:"foreground")`。
