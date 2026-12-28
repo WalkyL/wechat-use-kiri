@@ -202,7 +202,8 @@ def handle(handler):
     path = handler.path.split("?")[0]
     if path == "/health":
         send(handler, 200, {"ok": True,
-                            "configured": bool(VLM_URL and VLM_MODEL)})
+                            "configured": bool(VLM_URL and VLM_MODEL),
+                            "size": VLM_SIZE})
         return
     if path == "/capture":
         try:

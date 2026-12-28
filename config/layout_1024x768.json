@@ -1,0 +1,13 @@
+{
+  "resolution": "1024x768",
+  "window": { "x": 0, "y": 0, "w": 1024, "h": 768 },
+  "sidebar": {
+    "icon_x": 32,
+    "icon_size": 36,
+    "icon_pitch": 48,
+    "centers_y": [121, 168, 213, 260, 307, 355, 684, 734],
+    "templates": "templates/1024x768/wx_side_*.png"
+  },
+  "match": { "method": "cv2.matchTemplate", "threshold": 0.62, "dedupe_radius_px": 40 },
+  "vlm": { "anchors_note": "按本分辨率给几何锚点: 列 x 约 32, 图标高约 36, 垂直间距约 48, 最上一个中心 y 约 121" }
+}

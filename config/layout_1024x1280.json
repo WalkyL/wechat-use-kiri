@@ -1,0 +1,13 @@
+{
+  "resolution": "1024x1280",
+  "window": { "x": 0, "y": 0, "w": 1024, "h": 1280 },
+  "sidebar": {
+    "icon_x": 14,
+    "icon_size": 36,
+    "icon_pitch": 48,
+    "centers_y": [121, 168, 213, 260, 307, 355, 1196, 1246],
+    "templates": "templates/shared/wx_side_*.png"
+  },
+  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
+  "note": "1024x1280 实测: 模板通用 (score 1.0000); 顶部 y 固定 [121..355], 底部 = H-84 / H-34; icon_x 恒 14"
+}

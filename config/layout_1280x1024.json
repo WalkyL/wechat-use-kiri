@@ -1,0 +1,13 @@
+{
+  "resolution": "1280x1024",
+  "window": { "x": 0, "y": 0, "w": 1280, "h": 1024 },
+  "sidebar": {
+    "icon_x": 14,
+    "icon_size": 36,
+    "icon_pitch": 48,
+    "centers_y": [121, 168, 213, 260, 307, 355, 940, 990],
+    "templates": "templates/shared/wx_side_*.png"
+  },
+  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
+  "note": "1280x1024 实测: 1024x768 模板直接匹配 score=1.0000 (图标 36px 固定像素, 跨分辨率通用); 顶部 6 个 y 固定 [121..355], 底部 2 个 = H-84 / H-34; icon_x 恒 14"
+}

@@ -1,0 +1,13 @@
+{
+  "formula": {
+    "icon_x": 14,
+    "icon_size": 36,
+    "icon_pitch": 48,
+    "top_centers_y": [121, 168, 213, 260, 307, 355],
+    "bottom_offset_from_h": [84, 34],
+    "icon_count": 8
+  },
+  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
+  "templates": "templates/shared/wx_side_*.png",
+  "note": "任意分辨率: centers_y = top_centers_y + [H-84, H-34]; icon_x 恒 14; 模板 36px 跨分辨率通用 (实测 1024x768/1280x1024/1024x1280/900x1280 均 score 1.0000)"
+}
