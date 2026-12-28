@@ -111,7 +111,9 @@ services:
     cap_add:
       - SYS_ADMIN
       - SYS_PTRACE
-    # Increase /dev/shm from the docker default 64MB to 2GB: WeChatAppEx's
+    # /dev/shm must be >= 128MB (confirmed lower bound 2026-12-29):
+    # 512/192/128MB all load Jingtong; 96MB & 64MB white-screen (SwiftShader
+    # Vulkan render process shared-memory alloc fails -> renderer crash).
     # SwiftShader Vulkan renderer allocates command/GPU buffers in shared
     # memory; 64MB is too small and the renderer crashes (white screen).
     # The host has 16GB /dev/shm and the same binary/flags work there.

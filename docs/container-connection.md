@@ -7,11 +7,11 @@
 
 ## 0. 一句话
 
-**连接通道改成容器 MCP，窗口每轮用 `list_windows` 现找，坐标体系改成 1920×1080 现定位。**
+**连接通道改成容器 MCP，窗口每轮用 `list_windows` 现找，坐标体系改成容器当前分辨率现定位（当前 900×1280；已验证 1024×768/1280×1024/1024×1280/900×1280）。**
 
 ```text
 旧：agent → im_api(:8765/exec) → xdotool / xclip → VM Xvfb :99 上的微信（1024×768）
-新：agent → MCP(:3211/mcp) → cua-spacesd 驱动 → 容器 Xvnc :0 上的微信（1920×1080）
+新：agent → MCP(:3211/mcp) → cua-spacesd 驱动 → 容器 Xvnc :0 上的微信（当前 900×1280）
 ```
 
 ---
@@ -106,7 +106,7 @@ curl -s -H "$H" -H "$S" -H "$CT" -H "$AC" \
 wins = list_windows()                    # 或 list_windows(app="wechat")
 wx = next(w for w in wins if w["title"] == "微信")
 pid, win_id = wx["pid"], wx["window_id"]
-# 例: pid=1886  window_id=16777233  bounds=1920x1080+0+0  app=wechat
+# 例: pid=1881  window_id=16777233  bounds=900x1280+0+0  app=wechat（当前分辨率）
 ```
 
 **要点：**
@@ -114,7 +114,7 @@ pid, win_id = wx["pid"], wx["window_id"]
 - 驱动只看到**容器那一个 X 显示**，`list_windows` 返回的就是 kiri 微信，不会和 VM 原生微信混淆。
 - **`window_id` 会变**：容器重建后会换号（实测 `16777223 → 16777233`）。**必须每轮重新 `list_windows`**。
 - `pid` 在驱动视角较稳定，但同样不要写死。
-- **屏幕是 `1920×1080`**（不是旧 VM 的 `1024×768`）——旧脚本里所有硬编码坐标（如 `(516,534)`）在此**作废**。
+- **屏幕是容器当前分辨率**（当前 `900×1280`；已验证 1024×768/1280×1024/1024×1280/900×1280）——旧脚本里所有硬编码坐标（如 `(516,534)`）在此**作废**。用 `config/layout.json` 公式 + shared 模板现定位（模板固定 36×36 不随分辨率缩放，score=1.0000，见 SKILL.md §9）。
 
 ---
 
@@ -122,7 +122,7 @@ pid, win_id = wx["pid"], wx["window_id"]
 
 ```python
 state = get_window_state(pid=pid, window_id=win_id)
-# -> AT-SPI 元素树 + 窗口截图（1920×1080）
+# -> AT-SPI 元素树 + 窗口截图（当前分辨率）
 #    行 [N] 的 token = "<snapshot_id>:N"，例如 "s00000003:25"
 ```
 
@@ -221,6 +221,7 @@ state = get_window_state(pid=appex["pid"], window_id=appex["window_id"])
 
 - 主窗（`微信`）只负责导航到小程序；**所有小程序页面操作都在子窗上做**。
 - 子窗尺寸/坐标与主窗不同，同样以 `get_window_state` 为准。
+- **带前必须**：小程序新窗（`WeChatAppEx`）点开后被主窗盖住（openbox 不 raise 新映射窗，点击落在主窗、聚焦留主窗；容器**有** openbox，非无 WM）→ `bring_to_front(pid, window_id)`（MCP X11 `_NET_ACTIVE_WINDOW`）再截图/操作，**已实测 900×1280**。
 
 ---
 
@@ -318,20 +319,30 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 - 宿主脚本 `./set_resolution.sh 1280x800` 等价（改 `.env` 的 `DISPLAY_WIDTH/HEIGHT` + `CUA_VLM_SIZE`，重启 wechat + cua-spacesd；路径可移植，容器内用 `RESOLUTION_DIR`，宿主用脚本所在目录）。
 - 切分辨率后**模板/几何常量需按新尺寸重新裁剪**（`config/layout_*.json`、`templates/`），VLM 定位用几何锚点而非缩放。
 
+## 9.2 白屏根因 + shm 修复 + 小程序搜索（固化，2026-12-29）
+
+**白屏根因**：容器 `/dev/shm` = docker 默认 **64MB** → SwiftShader Vulkan 渲染进程共享内存（命令/GPU 缓冲）分配失败 → 渲染进程崩 → 整页白屏。宿主 `/dev/shm`=16G → 不崩（同二进制、同 GPU flags，唯一显著差异 = shm）。
+
+**修复**：compose `wechat` 服务 `shm_size: 128m`（**128MB 是确认可用下限**——实测 512/192/128MB 京通均加载；**96MB 与 64MB 必白屏**（96M 白屏 + 新 dmp））。改后 `docker compose up -d wechat cua-spacesd` 重建（登录确认窗点"登录"恢复，非扫码）；验证 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm`（应 128M）。
+
+**小程序搜索流程（固化）**：点侧栏小程序图标（cv2 模板 `templates/shared/wx_side_06_miniprogram_off.png` 或几何 (32,355)@900×1280）→ 新窗被盖 → `bring_to_front` → 搜索框（900×1280 (683,70)）→ `clipboard_write(名称)` + `hotkey ctrl+v`（前台）→ `hotkey Return` → 结果页 → 点首项卡（900×1280 (207,180)）→ 新窗（title=名称）→ `bring_to_front` → capture 确认（重要提示弹窗/内容=加载；白屏=shm 不足，先恢复 SOP）。
+
+**固化功能库**：`wxlib.py`（仓库根，agent 无关，token 走 `CUA_ENV_TOKEN`）——`WeChat` 类封装 `open_miniprogram` / `search_and_open` / `login_recover` / `bring_to_front` / `capture` / `is_white` / `cv_locate` / `resolution` / `lock`；`shm_bytes` / `crash_count`（需 host_exec）。方法学见 SKILL.md。
+
 ## 10. 旧 → 新 差异对照
 
 | 项 | 旧（VM 原生） | 新（kiri 容器） |
 |---|---|---|
 | 通道 | im_api `:8765/exec` + xdotool/xclip | MCP `:3211/mcp` + 驱动 |
 | 显示 | Xvfb `:99` | 容器 Xvnc `:0` |
-| 分辨率 | **1024×768** | **1920×1080** |
+| 分辨率 | **1024×768** | **容器当前（900×1280，已验证多档）** |
 | 窗口 id | 硬编码（如主窗 4194321） | **每轮 `list_windows` 现找** |
 | 定位 | 硬编码坐标 | VLM / AT-SPI 现定位 |
 | 截图 | `cua_shot.sh` | `get_window_state` 返回 |
 | 锁 | 无 | `:5802` 租约（必做） |
 | 中文输入 | xclip + ctrl+v | `set_value` / `type_text` / 剪贴板 |
 
-**分辨率换算（仅参考）**：`(x,y)_new ≈ (x,y)_old × (1.875, 1.40625)`。布局不严格等比，**建议 VLM/AT-SPI 重新定位而非缩放**。
+**分辨率换算（仅参考）**：不同分辨率不严格等比，**建议 VLM/AT-SPI 重新定位而非缩放**；模板固定 36×36 像素不随分辨率缩放（`templates/shared/`，score=1.0000）。
 
 ---
 
@@ -340,9 +351,9 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 1. **`window_id` 过期** → 容器重建/重启微信后变号；每轮重新 `list_windows`。
 2. **`native action failed`** → 自绘控件只暴露 `SetFocus`，改用坐标点击。
 3. **`stale_revision` / `Window target ... is stale`** → 窗口变了，重新 `list_windows` + `get_window_state`。
-4. **坐标错位** → 用了 1024×768 的旧坐标；本容器是 1920×1080。
+4. **坐标错位** → 用了旧分辨率的坐标；本容器是当前分辨率（900×1280），**VLM/几何重新定位**。
 5. **`423` 锁被占** → 另一个 agent 持有；等待或释放后重试。
-6. **微信停在登录页**（280×380）→ 容器重建后需点一次「登录」（必要时手机确认），窗口会变大成 1920×1080 主界面。
+6. **微信停在登录页**（280×380）→ 容器重建后需点一次「登录」（必要时手机确认），窗口会变大成当前分辨率主界面。
 7. **慢调用断连**（VLM describe、docker 命令）→ 加超时余量，必要时后台执行 + 轮询日志。
 8. **登录态**在 `wechat-use-kiri/wechat/.xwechat` + `wechat/xwechat_files`（bind-mount）——**备份这两个目录**即可在容器重建后恢复。
 9. **`background` 点击无反应**（Electron/小程序/自绘按钮）→ 改 `delivery_mode:"foreground"`（激活窗口再点，见 §5.1）。

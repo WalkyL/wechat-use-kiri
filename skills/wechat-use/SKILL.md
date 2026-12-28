@@ -9,7 +9,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 > 适用范围：微信 PC 客户端（Electron）+ 微信小程序（`WeChatAppEx` 容器）的
 > 截图、点击、输入、VLM 读图、判页、定位、导航。**操作微信前必须先读本 skill。**
 >
-> 环境：远程 Linux 主机 `192.168.1.35`；微信跑 `wechat` 容器 Xvfb `:0`，屏幕 **1024×768**；
+> 环境：远程 Linux 主机 `192.168.1.35`；微信跑 `wechat` 容器 Xvfb `:0`，当前 **900×1280**（已验证 1024×768 / 1280×1024 / 1024×1280 / 900×1280）；
 > GUI 经 MCP `:3211/mcp`；VLM 经 HTTP 桥 `:3213`；单持有者租约 Lock `:5802`。
 > 详细参数/接入步骤见 **`docs/container-connection.md`**（仓库 `WalkyL/wechat-use-kiri`）。
 > **非 DSH agent（Claude Code / Codex / Grok / 通用 MCP 客户端）接入**见 **`docs/mcp-clients.md`**——栈是 agent 无关的（注册 `:3211/mcp` 即可，方法学同本 skill）。
@@ -28,7 +28,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 |---|---|---|
 | 截图 | VLM 桥 `GET /capture`（Bearer） | ffmpeg x11grab 抓 `:0`，**可靠 1024×768**（MCP get_window_state 截图受限，见附录 A） |
 | 点击 | MCP `click`（`x/y` 窗口本地像素 / `element_token`） | 坐标以窗口截图左上原点为准 |
-| 中文输入 | MCP `clipboard_write(text)` + `press_key('v',['ctrl'])` | **CJK 必须走剪贴板**；MCP **无 `hotkey` 工具** |
+| 中文输入 | MCP `clipboard_write(text)` + `hotkey {"keys":["ctrl","v"],"delivery_mode":"foreground"}` | **CJK 必须走剪贴板**；MCP **有** `hotkey` 工具（**必须前台**——Chromium/Electron 丢弃后台键盘事件，实测） |
 | 键盘 | MCP `press_key`（`key` + `modifiers`） | Return / Down / ctrl+v 等 |
 | 窗口 | MCP `list_windows`（每轮现找，禁止硬编码） | 容器重建会换 window_id |
 | 滚轮 | MCP `scroll`（`x,y,deltaLinesX,deltaLinesY`） | 正数显示上方/左侧 |
@@ -103,15 +103,20 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 **白屏（小程序自身，非崩溃页）**：点开具体小程序（如京通）后整页白屏、仅顶栏可见（标题栏 ... − ⟳ ⊙，内容全白）= **同一确定性 Chromium 致命**（渲染进程崩，同址 `0x9e53be8`）。处理同上：先地址栏 ⟳ (65,20) 恢复主页；若 ⟳ 循环/白屏不消，按步骤 6 杀 WeChatAppEx 重开。
 
-**白屏真正根因（2026-12-29 修正，覆盖上文"确定性 Chromium 致命"结论）**：容器 `/dev/shm` 太小（docker 默认 **64MB**）→ SwiftShader Vulkan 渲染进程共享内存（命令/GPU 缓冲）分配失败 → 渲染进程崩 → 整页白屏。宿主 `/dev/shm`=16G → 不崩（同二进制、同 GPU flags，唯一显著差异 = shm）。**修复**：compose `wechat` 服务加 **`shm_size: 128m`**（`/dev/shm` **128MB 是确认可用下限**——实测 512MB/192MB/128MB 下京通均正常加载（重要提示弹窗+内容，**不再白屏**，无新 dmp）；**96MB 与 64MB 必白屏**（96M 下白屏 + 新 dmp，渲染进程崩））。**注意**：改 compose 后需 `docker compose up -d wechat cua-spacesd` 重建（会重启 wechat → 登录确认窗点"登录"恢复，非扫码）；重建后 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm` 验证（应为 512M）。若再白屏 → 先按上方 ⟳ / 杀 WeChatAppEx SOP，仍不行才考虑调大 shm（2g）。
+**白屏真正根因（2026-12-29 修正，覆盖上文"确定性 Chromium 致命"结论）**：容器 `/dev/shm` 太小（docker 默认 **64MB**）→ SwiftShader Vulkan 渲染进程共享内存（命令/GPU 缓冲）分配失败 → 渲染进程崩 → 整页白屏。宿主 `/dev/shm`=16G → 不崩（同二进制、同 GPU flags，唯一显著差异 = shm）。**修复**：compose `wechat` 服务加 **`shm_size: 128m`**（`/dev/shm` **128MB 是确认可用下限**——实测 512MB/192MB/128MB 下京通均正常加载（重要提示弹窗+内容，**不再白屏**，无新 dmp）；**96MB 与 64MB 必白屏**（96M 下白屏 + 新 dmp，渲染进程崩））。
 
-**搜索小程序（VLM 定位搜索框 → 键入 → 选结果）**——在主页（入口）搜索并打开具体小程序，比硬编码图标坐标可靠（实测 2026-12-29 京通）：
+**shm 梯度（实测，2026-12-29 京通 900×1280）**：64MB→白屏；96MB→**白屏 + 新 dmp**；**128MB→加载（确认可用下限）**；192MB/512MB→加载。**小程序窗被主窗盖住（必须带前）**：点小程序图标后 `WeChatAppEx` 新窗**初始 z=0 在主窗后面**（openbox 不 raise 新映射窗；点击落在主窗、聚焦留主窗）→ **`bring_to_front` 必须**（MCP X11 `_NET_ACTIVE_WINDOW`，已实测 900×1280）。容器**有** openbox（WM），非无 WM。
+
+**注意**：改 compose 后需 `docker compose up -d wechat cua-spacesd` 重建（会重启 wechat → 登录确认窗点"登录"恢复，非扫码）；重建后 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm` 验证（应为 **128M**）。若再白屏 → 先按上方 ⟳ / 杀 WeChatAppEx SOP，仍不行才考虑调大 shm（2g）。
+
+**搜索小程序（点搜索框 → 键入名称+回车 → 点结果 → 带前）**——在主页（入口）搜索并打开具体小程序，比硬编码图标坐标可靠（实测 2026-12-29 京通；**键入名称+回车比点'使用过'历史可靠**，能搜到未用过的）：
 1. **VLM 定位搜索框**：模板 = `skills/wechat-use/assets/searchbox.png`（搜索框截图，229×43）。`POST /vlm/locate {"query":"定位小程序页右上角搜索框","templates":[<b64 of searchbox.png>]}`（Bearer）→ `{templates:[{found,x0,y0,x1,y1}]}` → 中心 `((x0+x1)/2, (y0+y1)/2)`。实测 900×1280 → 约 (869,54)（found 区 749,43–990,65）。
 2. **点击搜索框**（MCP `click`，`delivery_mode:"foreground"`）。
 3. **键入名称**（CJK）：`clipboard_write {"text":"<名称>"}`（UTF8_STRING）→ `hotkey {"keys":["ctrl","v"], "delivery_mode":"foreground"}`（**必须前台**——Chromium/Electron 丢弃后台键盘事件，实测）。纯 ASCII 可 `type_text`。
-4. **选结果**：capture（`/capture`）→ 下拉出现 `<名称>`（如"京通 使用过"）→ 点第一结果（下拉项约在搜索框下方 40–80px；900×1280 京通结果约 (750,112)）。或点"全部搜索结果 >"。
-5. **确认**：capture —— 进入小程序（地址栏标题变化/页面加载）；若白屏/崩溃页（"喔嚯，崩溃啦"）→ 走上方 §6.1 恢复 SOP。
-6. **注意**：搜索框输入时下拉覆盖页面，输入框聚焦后勿再点空白处（会收起下拉）。
+4. **回车出结果页**：`hotkey {"keys":["Return"],"delivery_mode":"foreground"}` → 小程序搜索**结果页**（搜索框内已有名称；首项即目标）。
+5. **点第一结果卡**：capture → 点首项卡片（900×1280 京通结果约 **(207,180)**；其他分辨率 VLM/几何现定位）→ 目标小程序**新窗**打开（title=名称，`app=WeChatAppEx`）。
+6. **带前**：新窗**被主窗盖住**（openbox 不 raise 新映射窗，实测）→ `bring_to_front(pid, window_id)` → **capture 确认**：地址栏标题变化/页面加载。
+7. **注意**：搜索框输入时下拉覆盖页面，输入框聚焦后勿再点空白处（会收起下拉）；点结果卡后新窗不自动置前，**必须带前**。
 
 ## 7. 安全红线（不可违反）
 
@@ -124,7 +129,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 | 用途 | 复用 |
 |---|---|
-| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含），token 走 `CUA_ENV_TOKEN` |
+| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `search_and_open` / `login_recover` / `bring_to_front` / `capture` / `is_white` / `cv_locate` / `resolution` / `lock`；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
 | 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量 |
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |

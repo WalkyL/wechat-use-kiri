@@ -68,8 +68,16 @@ grok mcp list
 - **窗口**：每轮 `list_windows` 现找 `window_id`/`pid`（容器重建会换号），**禁止硬编码**。
 - **CJK 输入**：`clipboard_write(text)` + `press_key('v',['ctrl'])`（CJK 必须走剪贴板）。
 - **截图**：用 `:3213/capture`（ffmpeg x11grab，可靠）；**不要**依赖 MCP `get_window_state` 内置截图（跨容器 XSHM EACCES，附录 A）。
+- **带前**：小程序新窗（`WeChatAppEx`）点开后被主窗盖住（openbox 不 raise 新映射窗）→ **必须** `bring_to_front(pid, window_id)` 再截图/操作（已实测）。
 - **判页/定位**：`cv2.matchTemplate`（阈值 0.62）唯一精确坐标路径；VLM 单目标 + 几何锚定；**禁止批量定位**（y 等距幻觉）。
 - **红线**：不杀微信、不 `wmctrl -ic`；**唯一受控重启 = §9 分辨率切换**（重启出"登录确认窗"，点"登录"自动恢复，非扫码，已实测）。
+- **shm**：compose `wechat` 服务 `shm_size` 必须 ≥ **128m**（**128MB 确认可用下限**；96MB/64MB 白屏——SwiftShader 渲染进程共享内存不足崩）。改后 `docker compose up -d wechat cua-spacesd` 重建（登录恢复非扫码），`df -h /dev/shm` 验证。
+
+## 5.1 固化功能（2026-12-29）
+
+- **白屏根因**：容器 `/dev/shm` = docker 默认 64MB → SwiftShader Vulkan 渲染进程共享内存（命令/GPU 缓冲）分配失败 → 渲染进程崩 → 整页白屏。宿主 16G 不崩（同二进制同 flags，唯一差异 = shm）。
+- **小程序搜索流程**：点侧栏小程序图标（cv2 模板 `templates/shared/wx_side_06_miniprogram_off.png`，score=1.0000）→ 新窗被盖 → `bring_to_front` → 搜索框（900×1280 (683,70)）→ `clipboard_write(名称)` + `hotkey ctrl+v`（**前台**）→ `hotkey Return` → 结果页 → 点首项卡（900×1280 (207,180)）→ 新窗（title=名称）→ `bring_to_front` → capture 确认。
+- **固化功能库**：`wxlib.py`（仓库根）——`WeChat` 类：`open_miniprogram` / `search_and_open(name)` / `login_recover` / `bring_to_front` / `capture` / `is_white(png)` / `cv_locate` / `resolution(size)` / `lock(holder)`；`shm_bytes` / `crash_count`（需 host_exec）。token 走 `CUA_ENV_TOKEN`（**不硬编码**）。
 
 ## 5. 方法学（读这两个，与 agent 无关）
 
