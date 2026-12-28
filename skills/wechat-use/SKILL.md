@@ -85,6 +85,20 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 - 卡片定位：**cv2 模板匹配**（阈值 0.62，去重半径 40px，排序 `(y//40, x)`）；或蓝钮像素检测（`b>170 & r<90 & 90<g<180`）行投影找按钮段。
 - 点击卡片"查看详情"：按钮中心。**点击前必须截图确认按钮可见**。
 
+### 6.1 小程序崩溃恢复（"无法打开此网页 错误代码 5"）
+
+**现象**：小程序 webview 整页显示"无法打开此网页 / 请尝试按以下提示操作：重新启动微信 / 错误代码：5"，有"重新加载"蓝色按钮（页面自身建议重启微信）。
+
+**根因（实测）**：容器**无 GPU**（`/dev/dri` 未暴露，`15-check-gpu.sh` 报 no GPU/render node）→ 小程序 webview（`WeChatAppEx` / `XWeb_linux`）只能软件渲染 **ANGLE + SwiftShader**（GPU 进程 `--use-gl=angle --use-angle=swiftshader-webgl`；渲染器 `--disable-gpu-compositing --num-raster-threads=1`）→ **SwiftShader 软件 Vulkan 渲染进程间歇性崩溃**（周期多天多次，crashpad `/config/.xwechat/crashinfo/completed/*.dmp` 均为 `--type=renderer`）→ 错误 5。**非网络 / 非 OOM / 非分辨率切换引起**（容器无内存/CPU 上限，宿主 32GB 余 19GB）。**这是无 GPU 容器 + SwiftShader 软件渲染的结构性问题，会复发，非一次性。**
+
+**恢复 SOP（不重启微信，符合 §7 红线）**：
+1. **锁内**：`list_windows` 找 `app=WeChatAppEx` 窗口（全屏，取当前分辨率）拿 `pid`/`window_id`（每轮现找）。
+2. **同一 session 标签**：先 `get_window_state(pid, window_id, session:"recover")`（给坐标点击建截图绑定——否则 click 报 "No screenshot of window in this session"），再 `click(pid, window_id, x, y, session:"recover", delivery_mode:"foreground")`。
+3. **坐标**：按钮中心在 `/capture` 上 **900×1280 → (707,568)**；其他分辨率按比例（宽约 78%、高约 44%）。或用 VLM `/vlm/locate` 找"重新加载"。
+4. **确认（必须）**：点击后**重新 capture**（`/capture`）——恢复后回到**小程序主页**（最近使用/我的常用），崩溃页消失。**点击后必须确认，勿盲点**（unconfirmed 会 double-fire）。
+5. **重开目标小程序**：恢复的是启动器主页，具体小程序需重新点开（最近使用/我的常用里的图标）。
+6. **若"重新加载"无效**：重复 2-5 一次；仍无效才考虑 §9 受控重启（分辨率切换，登录自动恢复）——**不要 `docker restart` / 杀微信进程**。
+
 ## 7. 安全红线（不可违反）
 
 - **WeChat 登录不可丢失**：**禁止重启 `wechat` 容器**、禁止杀微信进程、禁止 `wmctrl -ic`（触发登出确认框；若弹出，在确认框取消按钮处点取消）。**唯一受控例外 = §9 分辨率切换**（必须重启 wechat 才能生效，数据卷保留、登录确认窗点"登录"自动恢复，非扫码，已实测）。
