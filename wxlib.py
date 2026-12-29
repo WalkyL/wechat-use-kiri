@@ -526,6 +526,55 @@ class WeChat:
         return self.open_app(name, search_box=search_box, result=result,
                              template_path=template_path, retries=retries)
 
+    def cleanup_appex(self, mode='close', host_exec=None,
+                      close_xy=(883, 32)):
+        """清理 WeChatAppEx 小程序窗/进程（释放内存），保留 wechat 主进程 + 登录。
+
+        mode='close'（默认）：逐个 `bring_to_front` + 点窗右上 ✕（close_xy，
+            默认 (883,32) = 900×1280 关闭钮）关窗，WeChatAppEx 进程随窗退出。
+        mode='kill'：`docker exec ... pkill -9 -f WeChatAppEx.real`（崩溃恢复 SOP；
+            wechat 主进程保留、登录不丢）。host_exec 需提供（宿主侧 callable，
+            如 `shm_bytes` 的 host_exec 用法）。
+        close_xy：窗口本地关闭钮坐标（不同分辨率可传；frame_scale 自动换算）。
+
+        返回 dict：{before, after, mode, closed:[win_id...]}。
+        """
+        before = self._appex_count(host_exec)
+        closed = []
+        if mode == 'close':
+            wins = self.list_windows(app='WeChatAppEx')
+            for w in wins:
+                pid, win = w['pid'], w['window_id']
+                self.bring_to_front(pid, win)
+                time.sleep(0.5)
+                self.click(pid, win, close_xy[0], close_xy[1],
+                           foreground=True)
+                closed.append(win)
+                time.sleep(1.5)
+        elif mode == 'kill':
+            if not host_exec:
+                raise ValueError('cleanup_appex(mode="kill") 需要 host_exec')
+            host_exec('docker exec wechat-use-kiri-wechat-1 '
+                      'pkill -9 -f WeChatAppEx.real')
+            closed = list(w['window_id']
+                          for w in self.list_windows(app='WeChatAppEx'))
+        time.sleep(3)
+        after = self._appex_count(host_exec)
+        return {'before': before, 'after': after, 'mode': mode,
+                'closed': closed}
+
+    def _appex_count(self, host_exec=None):
+        """WeChatAppEx 进程数（host_exec 给则 docker exec pgrep，否则用窗口数）。"""
+        if host_exec:
+            try:
+                out = host_exec('docker exec wechat-use-kiri-wechat-1 '
+                                'pgrep -fc WeChatAppEx.real')
+                n = int(str(out).strip() or '0')
+                return n
+            except Exception:
+                pass
+        return len(self.list_windows(app='WeChatAppEx'))
+
 
 def shm_bytes(host_exec=None):
     """容器 /dev/shm 字节数；host_exec 是可执行 'docker exec ... df -h /dev/shm'

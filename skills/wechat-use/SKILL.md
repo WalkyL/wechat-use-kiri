@@ -134,6 +134,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |
 | 单持有者租约 | `wechat_lock_acquire/renew/release/status`（DSH 工具）或 HTTP `:5802` |
+| 清理小程序 | `cleanup_appex(mode='close'|'kill', host_exec=...)`——`close` 逐个点窗右上 ✕ 关窗（默认 (883,32)@900×1280）；`kill` `docker exec pkill -9 -f WeChatAppEx.real`。返回 `{before,after,mode,closed}`。**注意**：`close` 窗进程退但主/子进程留；`kill` 杀掉后 **wechat 主进程自动重启 WeChatAppEx**（清不干净）——两者都是**释放窗口/缓解**，wechat 主进程 + 登录始终保留 |
 | 接入文档 | `docs/container-connection.md`（仓库 `WalkyL/wechat-use-kiri`） |
 
 **原则**：新增类目/页面 → 改模板/阈值/几何常量，**不新写循环**；历史 VM 通道脚本（`im_api`、`vm_exec.py`、`loc487.py`、`xdotool` 直调）不再用于容器。
