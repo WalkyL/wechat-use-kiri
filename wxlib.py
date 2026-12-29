@@ -527,20 +527,27 @@ class WeChat:
                              template_path=template_path, retries=retries)
 
     def cleanup_appex(self, mode='close', host_exec=None,
-                      close_xy=(883, 32)):
+                      close_xy=(883, 32), kill_if_still=True,
+                      kill_threshold=0):
         """清理 WeChatAppEx 小程序窗/进程（释放内存），保留 wechat 主进程 + 登录。
 
         mode='close'（默认）：逐个 `bring_to_front` + 点窗右上 ✕（close_xy，
-            默认 (883,32) = 900×1280 关闭钮）关窗，WeChatAppEx 进程随窗退出。
-        mode='kill'：`docker exec ... pkill -9 -f WeChatAppEx.real`（崩溃恢复 SOP；
-            wechat 主进程保留、登录不丢）。host_exec 需提供（宿主侧 callable，
-            如 `shm_bytes` 的 host_exec 用法）。
+            默认 (883,32) = 900×1280 关闭钮）关窗，WeChatAppEx 窗进程随窗退出。
+            kill_if_still=True 且给了 host_exec 且**关后仍有 >kill_threshold 个
+            WeChatAppEx 进程** → 自动 kill 兜底（docker exec pkill -9 -f
+            WeChatAppEx.real）。注意：kill 后 **wechat 主进程会自动重启
+            WeChatAppEx**（实测 after≈10，清不干净）——所以 close 是主路径，
+            kill 只是缓解/崩溃恢复兜底。
+        mode='kill'：直接 `docker exec ... pkill -9 -f WeChatAppEx.real`
+            （崩溃恢复 SOP；wechat 主进程保留、登录不丢）。host_exec 必须提供。
         close_xy：窗口本地关闭钮坐标（不同分辨率可传；frame_scale 自动换算）。
+        host_exec：宿主侧 callable（如 `shm_bytes` 的 host_exec 用法），
+            kill/兜底需要。
 
-        返回 dict：{before, after, mode, closed:[win_id...]}。
+        返回 dict：{before, after, mode, closed:[win_id...], killed:bool}。
         """
         before = self._appex_count(host_exec)
-        closed = []
+        closed, killed = [], False
         if mode == 'close':
             wins = self.list_windows(app='WeChatAppEx')
             for w in wins:
@@ -551,17 +558,24 @@ class WeChat:
                            foreground=True)
                 closed.append(win)
                 time.sleep(1.5)
+            if kill_if_still and host_exec:
+                time.sleep(2)
+                if self._appex_count(host_exec) > kill_threshold:
+                    host_exec('docker exec wechat-use-kiri-wechat-1 '
+                              'pkill -9 -f WeChatAppEx.real')
+                    killed = True
+                    time.sleep(3)
         elif mode == 'kill':
             if not host_exec:
                 raise ValueError('cleanup_appex(mode="kill") 需要 host_exec')
             host_exec('docker exec wechat-use-kiri-wechat-1 '
                       'pkill -9 -f WeChatAppEx.real')
-            closed = list(w['window_id']
-                          for w in self.list_windows(app='WeChatAppEx'))
-        time.sleep(3)
+            killed = True
+            time.sleep(3)
+        time.sleep(2)
         after = self._appex_count(host_exec)
         return {'before': before, 'after': after, 'mode': mode,
-                'closed': closed}
+                'closed': closed, 'killed': killed}
 
     def _appex_count(self, host_exec=None):
         """WeChatAppEx 进程数（host_exec 给则 docker exec pgrep，否则用窗口数）。"""

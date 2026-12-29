@@ -134,8 +134,32 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |
 | 单持有者租约 | `wechat_lock_acquire/renew/release/status`（DSH 工具）或 HTTP `:5802` |
-| 清理小程序 | `cleanup_appex(mode='close'|'kill', host_exec=...)`——`close` 逐个点窗右上 ✕ 关窗（默认 (883,32)@900×1280）；`kill` `docker exec pkill -9 -f WeChatAppEx.real`。返回 `{before,after,mode,closed}`。**注意**：`close` 窗进程退但主/子进程留；`kill` 杀掉后 **wechat 主进程自动重启 WeChatAppEx**（清不干净）——两者都是**释放窗口/缓解**，wechat 主进程 + 登录始终保留 |
+| 清理小程序 | `cleanup_appex(mode='close'|'kill', host_exec=..., close_xy=(883,32), kill_if_still=True, kill_threshold=0)`——`close` 逐个点窗右上 ✕ 关窗（默认 (883,32)@900×1280；**关后仍 >kill_threshold 个 WeChatAppEx 进程且给了 host_exec → 自动 `kill` 兜底**）；`kill` `docker exec pkill -9 -f WeChatAppEx.real`（需 host_exec）。返回 `{before,after,mode,closed,killed}`。**决策见 §8.1** |
 | 接入文档 | `docs/container-connection.md`（仓库 `WalkyL/wechat-use-kiri`） |
+
+### 8.1 清理小程序（cleanup_appex）决策与事实
+
+**目标**：释放小程序窗/WeChatAppEx 进程内存；**wechat 主进程 + 登录始终保留**（红线 §7 不违反）。
+
+| 模式 | 动作 | 实测结果（2026-12-29） |
+|---|---|---|
+| `close`（默认） | 逐个 `bring_to_front` + 点窗右上 ✕（`close_xy`，frame_scale 自动换算） | 2 窗关掉；进程 15→11（**窗进程退、主/子进程留**） |
+| `kill` | `docker exec ... pkill -9 -f WeChatAppEx.real` | rc=0 但 **wechat 主进程自动重启 WeChatAppEx**（after≈10）——**清不干净** |
+
+**决策**：日常用完 → `close`（关窗即可，登录不丢）；`close` 关后仍有残留进程（>kill_threshold，默认 0=任意残留）且给了 `host_exec` → 自动 `kill` 兜底。白屏/卡死崩溃恢复 → 直接 `mode='kill'`。**注意**：`kill` 后微信会自动拉起小程序浏览器（WeChatAppEx 永不归 0）——`close`/`kill` 都是**释放窗口/缓解**，非彻底清 0；真正的全清只能停 `wechat` 容器（**丢登录，红线**，除非是 §9 分辨率切换的受控例外）。
+
+**用法**（宿主侧 host_exec）：
+```python
+from wxlib import WeChat
+import subprocess
+def host_exec(cmd):
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout
+
+wx = WeChat(token=...)
+wx.cleanup_appex(mode='close')                        # 关窗；残留进程>0 且给 host_exec → 自动 kill 兜底
+wx.cleanup_appex(mode='close', host_exec=host_exec)   # 同上，含兜底
+wx.cleanup_appex(mode='kill', host_exec=host_exec)    # 崩溃恢复：直接强杀
+```
 
 **原则**：新增类目/页面 → 改模板/阈值/几何常量，**不新写循环**；历史 VM 通道脚本（`im_api`、`vm_exec.py`、`loc487.py`、`xdotool` 直调）不再用于容器。
 
