@@ -118,6 +118,14 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 6. **京通内搜索**：`jt_search`（config/layout_900x1280.json）= 京通主页"搜索服务、事项"框 `(564,282)`（AT-SPI `[271] section "￼搜索服务、事项"`）→ 键入"进京证"+回车 → 办事服务"进京证办理" → 点卡（**AT-SPI 坐标 (759,171) 偏移，实际 (200,300)**，坐标兜底）→ 进京证申请页（鲁MD***7、剩余次数、生效/有效期、**申请办证**按钮）。
 7. **注意**：搜索框输入时下拉覆盖页面，输入框聚焦后勿再点空白处（会收起下拉）；点结果卡后新窗不自动置前，**必须带前**。
 
+**打开服务号（公众号）——用 `wxlib.open_service`（AT-SPI 优先；实测 2026-12-29 北京大学人民医院服务号，16s）**：
+1. **与 open_app 的区别**：服务号打开后是**微信主窗里的聊天窗**（`app_name='wechat'`，title=服务号名），**不是 WeChatAppEx**；`open_app` 硬编码 `find_window(app='WeChatAppEx')` 匹配不到，**必须用 open_service**。
+2. **搜索**：wechat 主窗树 `entry "搜索"`（900×1280 (283,68)）→ 键入服务号名+回车（CJK 剪贴板+ctrl+v）。
+3. **点结果**：主窗树 **`role='section'` 精确匹配**（防误配标题）→ 聊天窗开（`app='wechat'`，title=名称）。
+4. **带前**：`find_window(title=名称, app='wechat')` → `bring_to_front`。
+5. **底部菜单**：`service_menu(pid, win, labels)`——**必须坐标点击**（`config service_menu`：医院信息 (283,1269) / 就医服务 (560,1269) / 个人中心 (833,1269)@900×1280）。**服务号底部菜单是自定义绘制，AT-SPI `push button` 点不动（实测点"就医服务"无效）**；坐标点击才弹子菜单（实测"就医服务"→ 医学知识/电子票据/就诊人管理/我的订单/个人中心 5 项）。`labels` 不在配置则**返回 None 不误点**。
+6. **示例**：`open_service('北京大学人民医院服务号', menu='就医服务')`。
+
 ## 7. 安全红线（不可违反）
 
 - **WeChat 登录不可丢失**：**禁止重启 `wechat` 容器**、禁止杀微信进程、禁止 `wmctrl -ic`（触发登出确认框；若弹出，在确认框取消按钮处点取消）。**唯一受控例外 = §9 分辨率切换**（必须重启 wechat 才能生效，数据卷保留、登录确认窗点"登录"自动恢复，非扫码，已实测）。
@@ -129,7 +137,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 | 用途 | 复用 |
 |---|---|
-| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
+| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ **`open_service`（服务号聊天窗，AT-SPI 优先 + 底部菜单坐标点击 `service_menu`）** / `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
 | 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量；**AT-SPI 优先**（element_token），cv2/几何兜底 |
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |

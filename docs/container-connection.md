@@ -329,7 +329,31 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 
 **京通内搜索（进京证申请，固化）**：京通主页"搜索服务、事项"框（`config/layout_900x1280.json` `jt_search.search_box` (564,282)；AT-SPI `[271] section "￼搜索服务、事项"`）→ 键入"进京证"+回车 → 办事服务"进京证办理" → 点卡（`jt_search.result_first` (200,300)，坐标兜底）→ **进京证申请页**（鲁MD***7、剩余次数、生效/有效期、**申请办证**按钮；本服务由北京市公安局交通管理局提供）。
 
-**固化功能库**：`wxlib.py`（仓库根，agent 无关，token 走 `CUA_ENV_TOKEN`）——`WeChat` 类封装 `open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ `cleanup_appex`（**决策**：日常 `mode='close'` 点 ✕ 关窗（默认 (883,32)@900×1280，frame_scale 自动换算），关后仍 >`kill_threshold`（默认 0）个 WeChatAppEx 进程且给了 `host_exec` → 自动 `mode='kill'` 兜底 `docker exec pkill -9 -f WeChatAppEx.real`；白屏/卡死直接 `mode='kill'`。返回 `{before,after,mode,closed,killed}`。**事实**：`close` 窗进程退但主/子进程留（2 窗→15→11）；`kill` 杀掉后 **wechat 主进程自动重启 WeChatAppEx**（after≈10，清不干净）——都是**释放窗口/缓解**，wechat 主进程 + 登录始终保留；全清只能停 `wechat` 容器（丢登录，红线））/ `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（AND：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）；`shm_bytes` / `crash_count`（需 host_exec）。方法学见 SKILL.md。**AT-SPI 可用性**：compose `cua-spacesd` 加 `AT_SPI_BUS_ADDRESS: unix:path=/tmp/run/user/app/at-spi/bus_0` 后 `get_window_state` 能读 wechat + WeChatAppEx 完整子树（`degraded=None`；`tree_format='both'` 拿 element_token + 坐标；`since` diff）。
+**固化功能库**：`wxlib.py`（仓库根，agent 无关，token 走 `CUA_ENV_TOKEN`）——`WeChat` 类封装 `open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ **`open_service(name, menu=None, ...)`**（服务号（公众号）聊天窗：搜索（主窗 `entry '搜索'` (283,68)）→ 结果（`role='section'` 精确）→ `find_window(title=name, app='wechat')` 带前 → 底部菜单**坐标点击** `service_menu(pid, win, labels)`——`config service_menu`（医院信息 (283,1269)/就医服务 (560,1269)/个人中心 (833,1269)@900×1280）；**服务号底部菜单是自定义绘制，AT-SPI `push button` 点不动（实测"就医服务"无效），坐标点击才弹子菜单**（实测→医学知识/电子票据/就诊人管理/我的订单/个人中心 5 项）；`labels` 不在配置返回 None 不误点。实测 2026-12-29 北京大学人民医院服务号 16s）/ `cleanup_appex`（**决策**：日常 `mode='close'` 点 ✕ 关窗（默认 (883,32)@900×1280，frame_scale 自动换算），关后仍 >`kill_threshold`（默认 0）个 WeChatAppEx 进程且给了 `host_exec` → 自动 `mode='kill'` 兜底 `docker exec pkill -9 -f WeChatAppEx.real`；白屏/卡死直接 `mode='kill'`。返回 `{before,after,mode,closed,killed}`。**事实**：`close` 窗进程退但主/子进程留（2 窗→15→11）；`kill` 杀掉后 **wechat 主进程自动重启 WeChatAppEx**（after≈10，清不干净）——都是**释放窗口/缓解**，wechat 主进程 + 登录始终保留；全清只能停 `wechat` 容器（丢登录，红线））/ `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（AND：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）；`shm_bytes` / `crash_count`（需 host_exec）。方法学见 SKILL.md。**AT-SPI 可用性**：compose `cua-spacesd` 加 `AT_SPI_BUS_ADDRESS: unix:path=/tmp/run/user/app/at-spi/bus_0` 后 `get_window_state` 能读 wechat + WeChatAppEx 完整子树（`degraded=None`；`tree_format='both'` 拿 element_token + 坐标；`since` diff）。
+
+## 9.3 门诊病历卡片抓取（容器通道版，实测 2026-12-29）
+
+**流程**：微信主窗 → 小程序面板 → 搜/点"北京市海淀医院"（`app=WeChatAppEx` title 含"海淀医院"）→ 首页滚动到"门诊服务" → 点"门诊病历" → 卡片列表抓取。
+
+**决定性结论（vs 旧 VM 通道）**：
+
+1. **小程序内容页（门诊病历卡片）AT-SPI 树读不到语义**——卡片字段（科室/医生/日期）**不在** `get_window_state` 树里（仅外框：`entry "搜索"`/`section "就诊人"` 等）。**数据必须截图 + VLM**（与旧 VM 通道一致）。但**外层导航/入口**（"门诊病历"按钮、"搜索医生或科室"）**在树里**，可用 `element_token` 点击——比旧通道强。
+2. **门诊病历入口**：首页滚动（`scroll direction='down' by='page'`，**必须 `delivery_mode='foreground'`**，否则 Electron 丢后台滚动）→ 树 `section "门诊病历"`（900×1280 `@(136,627) 210x49`，中心 (241,651)）→ `element_token` 点击。
+3. **蓝钮几何（900×1280 标定）**："查看详情"蓝钮 **x=652-837**（旧 1024×768 是 299-376，**作废**），蓝钮高 72，相邻卡蓝钮顶间距 **347**（旧 CARD_H=149 作废）。
+4. **抓取器 `read_mr_cards_ct.py`**（仓库根，替代旧 `read_mr_cards.py` VM 版）：每帧 `wx.capture()`（桥 /capture，900×1280）→ CV2 蓝钮段检测（x652-837，段高≥40 且贴左才是真钮，排除顶部蓝条）→ `C.vlm_describe` 整页读卡（JSON 数组 dept/doctor/date）→ 去重键 `(dept,doctor,date)` → `scroll` 前台下滚 → 循环；**全程 `wx.lock('lead', ttl=600)` 封包**（每帧 `renew`），入库 `medical_records.db`（**先 SELECT 查重再 INSERT**——表无 UNIQUE 约束，`INSERT OR IGNORE` 会重复）。
+5. **入库字段**：`medical_records.db` 表**无 `doctor` 列**（旧建表只到 `detail_count`）→ 抓取器自动 `ALTER TABLE ADD COLUMN doctor TEXT`（已执行）。patient=`*瀚升`、hospital=`北京市海淀医院`。
+6. **VLM 文本可靠、坐标不可靠**：`describe` 读卡 dept/doctor/date 正确；但 VLM 返回的 `y_top/y_btn` 是**它自己的缩放坐标**（非 CV2 帧），**只用于文本，坐标以 CV2 蓝钮检测为准**。
+7. **实测结果**：12 帧抓 **23 张**门诊病历卡（2026-11-17 → 2026-04-10，科室/医生/日期全部有效），去重正确（重叠卡不重复），入库正常。数据与旧 VM 流程抓的卡一致（心血管内科/宋丽萍/2026-11-17 等）。
+8. **scroll 前置**：MCP `scroll` 报 `screenshot_context_missing` → **滚动前先 `get_window_state`**（同 session 绑定截图上下文）再 scroll。
+
+**门诊病历页卡片样例**（900×1280 实测）：
+
+```text
+科室：心血管内科门诊    医生：宋丽萍    2026-11-17    [查看详情]
+科室：皮肤科门诊        医生：李真      2026-10-29    [查看详情]
+科室：消化内科门诊      医生：杨寄华    2026-10-29    [查看详情]
+...（23 张，滚到 2026-04-10）
+```
 
 ## 10. 旧 → 新 差异对照
 

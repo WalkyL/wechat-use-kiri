@@ -526,6 +526,117 @@ class WeChat:
         return self.open_app(name, search_box=search_box, result=result,
                              template_path=template_path, retries=retries)
 
+    def open_service(self, name, menu=None, search_box=None, result=None,
+                     retries=3):
+        """打开微信服务号（公众号）-<name> 聊天窗（整体流程，AT-SPI 优先）。
+
+        与 open_app（小程序 WeChatAppEx）不同：服务号打开后是**微信主窗里的
+        聊天窗**（app_name='wechat', title=<name>），底部是**菜单按钮**
+        （如 就医服务/个人中心）。
+
+        流程（AT-SPI 优先）：
+          1. 主窗（title='微信', app='wechat'）树 entry '搜索' → element_token
+             点击 → 键入 <name>（剪贴板 + Ctrl+V）→ 回车。
+          2. 打开：主窗树 section '<name>'（精确匹配）→ 点击。
+          3. 带前：find_window(title=<name>, app='wechat') 聊天窗带到前端。
+          4. menu（可选）：聊天窗底部菜单按钮 → service_menu（**坐标点击**——
+             服务号底部菜单是自定义绘制，AT-SPI push button 点不动，实测点
+             '就医服务' 无效，坐标点击才弹出子菜单）。
+
+        参数：menu = 服务号底部菜单按钮标签（可 str 或 list）。返回聊天窗
+        dict（app=wechat, title=<name>）或 None。若 menu 给出但点不到，
+        仍返回聊天窗（调用方可再处置）。
+
+        示例：open_service('北京大学人民医院服务号', menu='就医服务')
+        """
+        main = self.find_window(title='微信', app='wechat')
+        if not main:
+            return None
+        pid, win = main['pid'], main['window_id']
+        self.bring_to_front(pid, win)
+        time.sleep(1)
+        # 按分辨率读 svc_search（config/layout_<res>.json）作为回退
+        if search_box is None or result is None:
+            try:
+                st = self.get_window_state(pid, win, include_tree=False)
+                res = '%dx%d' % (st.get('width', 0), st.get('height', 0))
+                cfg = json.load(open('config/layout_%s.json' % res))
+                ss = cfg.get('svc_search') or {}
+                search_box = search_box or tuple(ss['search_box'])
+                result = result or tuple(ss['result_first'])
+            except Exception:
+                pass
+        search_box = search_box or (283, 68)
+        result = result or (301, 737)
+        # --- 搜索（AT-SPI 优先；坐标兜底）---
+        used_atspi = False
+        ok, _, _ = self.atspi_click(pid, win, ['搜索'], role='entry')
+        if ok:
+            used_atspi = True
+            time.sleep(1)
+            self.paste(name)
+            time.sleep(1)
+            self.press(['Return'])
+            time.sleep(3)
+        else:
+            self.click(pid, win, *search_box)
+            time.sleep(1)
+            self.paste(name)
+            time.sleep(1)
+            self.press(['Return'])
+            time.sleep(3)
+        # --- 打开（AT-SPI 优先；坐标兜底）---
+        ok = False
+        if used_atspi:
+            ok, _, _ = self.atspi_click(pid, win, [name], role='section')
+        if not ok:
+            self.click(pid, win, *result)
+        time.sleep(5)
+        # --- 聊天窗（title=name, app=wechat）带前 ---
+        for _ in range(retries):
+            w = self.find_window(title=name, app='wechat')
+            if w:
+                self.bring_to_front(w['pid'], w['window_id'])
+                if menu:
+                    self.service_menu(w['pid'], w['window_id'], menu)
+                return w
+            time.sleep(2)
+        return None
+
+    def service_menu(self, pid, win, labels, menu_cfg=None):
+        """点服务号聊天窗底部菜单按钮（**坐标点击**——服务号底部菜单是自定义
+        绘制，AT-SPI push button 点不动，实测点'就医服务'无效；坐标点击才弹出
+        子菜单，如医学知识/电子票据/就诊人管理/我的订单/个人中心）。
+
+        labels: str 或 list；menu_cfg: {label:(x,y)}，None → config
+        `service_menu`（layout_<res>.json）或内置 900×1280 默认。
+        返回点中的 label（str）或 None（labels 不在配置则返回 None，不误点）。
+        """
+        if isinstance(labels, str):
+            labels = [labels]
+        cfg = menu_cfg or self._service_menu_cfg(pid, win)
+        for lab in labels:
+            if lab in cfg:
+                self.click(pid, win, *cfg[lab])
+                time.sleep(2)
+                return lab
+        return None
+
+    def _service_menu_cfg(self, pid=None, win=None):
+        """config `service_menu`（{label:(x,y)}）；读失败返回 900×1280 内置默认。"""
+        try:
+            if pid and win:
+                st = self.get_window_state(pid, win, include_tree=False)
+                res = '%dx%d' % (st.get('width', 0), st.get('height', 0))
+            else:
+                res = '900x1280'
+            cfg = json.load(open('config/layout_%s.json' % res))
+            sm = cfg.get('service_menu') or {}
+            return {k: tuple(v) for k, v in sm.items()}
+        except Exception:
+            return {'医院信息': (283, 1269), '就医服务': (560, 1269),
+                    '个人中心': (833, 1269)}
+
     def cleanup_appex(self, mode='close', host_exec=None,
                       close_xy=(883, 32), kill_if_still=True,
                       kill_threshold=0):
