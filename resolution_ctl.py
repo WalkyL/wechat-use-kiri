@@ -23,7 +23,7 @@ DIR = os.environ.get("RESOLUTION_DIR", "/srv")
 ENV = os.path.join(DIR, ".env")
 SOCK = os.environ.get("DOCKER_SOCK", "/var/run/docker.sock")
 PORT = int(os.environ.get("RESOLUTION_PORT", 3214))
-ALLOWED = ("1024x768", "1280x1024", "1024x1280", "900x1280", "1280x1280")
+ALLOWED = ("1024x768", "1280x1024", "1024x1280", "900x1280", "1280x1280", "960x1280", "980x1280")
 WECHAT = os.environ.get("WECHAT_CONTAINER", "wechat-use-kiri-wechat-1")
 SPACESD = os.environ.get("SPACESD_CONTAINER", "wechat-use-kiri-cua-spacesd-1")
 

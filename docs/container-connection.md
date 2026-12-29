@@ -314,7 +314,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 # -> {"ok":true,"size":"1024x1280","note":"微信已重启; 若出现登录确认窗需点一次'登录'恢复"}
 ```
 
-- 允许值：`1024x768`、`1280x1024`、`1024x1280`、`900x1280`、`1280x1280`。
+- 允许值：`1024x768`、`1280x1024`、`1024x1280`、`900x1280`、`1280x1280`、`960x1280`、`980x1280`（`resolution_ctl.py` `ALLOWED` 7 个）。
 - **换分辨率 = 重启 wechat 容器 = 重启微信**：Xvfb/Xvnc 尺寸启动时锁死，只能重建生效。微信数据卷保留，**不会丢登录**：重启后弹"登录确认窗"，agent 点一次绿"登录"即恢复（非扫码，已实测 768→1280→768 往返闭环）。
 - 宿主脚本 `./set_resolution.sh 1280x800` 等价（改 `.env` 的 `DISPLAY_WIDTH/HEIGHT` + `CUA_VLM_SIZE`，重启 wechat + cua-spacesd；路径可移植，容器内用 `RESOLUTION_DIR`，宿主用脚本所在目录）。
 - 切分辨率后**布局常量按新尺寸**（`config/layout_<res>.json`；图标模板 36px 一套共享、跨分辨率通用，无需重新裁剪）。**cua-driver click 坐标是 get_window_state 截图帧**——>1.15MP 被缩放（1280×1280 frame_scale=0.8375），CV2 /capture 给的是全帧坐标，须乘 frame_scale 再 click（wxlib.click 已自动处理；裸 MCP click 需自己换算）。
@@ -325,9 +325,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 
 **修复**：compose `wechat` 服务 `shm_size: 128m`（**128MB 是确认可用下限**——实测 512/192/128MB 京通均加载；**96MB 与 64MB 必白屏**（96M 白屏 + 新 dmp））。改后 `docker compose up -d wechat cua-spacesd` 重建（登录确认窗点"登录"恢复，非扫码）；验证 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm`（应 128M）。
 
-**小程序搜索流程（固化）**：点侧栏小程序图标（cv2 模板 `templates/shared/wx_side_06_miniprogram_off.png` 或几何 (32,355)@900×1280）→ 新窗被盖 → `bring_to_front` → 搜索框（900×1280 (683,70)；其他分辨率 `config/layout_<res>.json` 的 `mp_search.search_box`，如 1280×1280 (1068,67)）→ `clipboard_write(名称)` + `hotkey ctrl+v`（前台）→ `hotkey Return` → 结果页 → 点首项卡（900×1280 (207,180)；1280×1280 为 (283,175)，见 `layout_<res>.json` 的 `mp_search.result_first`）→ 新窗（title=名称）→ `bring_to_front` → capture 确认（重要提示弹窗/内容=加载；白屏=shm 不足，先恢复 SOP）。
+**打开小程序（固化，AT-SPI 优先）**：`wxlib.open_app(name, popup=...)`（= `search_and_open` 别名）——① 点侧栏"小程序面板"（wechat 主窗树 `[11] push button "小程序面板"`，900×1280 中心 (61,373)；cv2 兜底模板 `templates/shared/wx_side_06_miniprogram_off.png`；面板已开则直接带前不 toggle）→ ② 面板树 `entry "搜索"`（900×1280 (883,81)）→ `clipboard_write(名称)` + `hotkey ctrl+v`（前台）+ `hotkey Return` → ③ 结果树 **`role='section'` 精确匹配**（先精确 label==name 再子串，防误配文档标题"京通_搜索"）→ ④ 新窗（title=名称，`app=WeChatAppEx`）→ `find_window(title, app)`（**AND 逻辑**：title+app 都匹配才返回；原 OR 会误返回面板）→ `bring_to_front` → ⑤ `popup` 弹窗点掉（str=AT-SPI label；`(x,y)`=坐标兜底，**京通"我知道了"不在 AT-SPI 树 → popup=(500,1161)**）→ capture 确认。实测 2026-12-29 京通，30s 内返回目标窗。**AT-SPI 读不到的元素**（京通"我知道了"弹窗按钮、京通内搜索"进京证办理"服务卡 AT-SPI 坐标 (759,171) 偏移、实际 (200,300)）→ **坐标兜底**。
 
-**固化功能库**：`wxlib.py`（仓库根，agent 无关，token 走 `CUA_ENV_TOKEN`）——`WeChat` 类封装 `open_miniprogram` / `search_and_open` / `login_recover` / `bring_to_front` / `capture` / `is_white` / `cv_locate` / `resolution` / `lock`；`shm_bytes` / `crash_count`（需 host_exec）。方法学见 SKILL.md。
+**京通内搜索（进京证申请，固化）**：京通主页"搜索服务、事项"框（`config/layout_900x1280.json` `jt_search.search_box` (564,282)；AT-SPI `[271] section "￼搜索服务、事项"`）→ 键入"进京证"+回车 → 办事服务"进京证办理" → 点卡（`jt_search.result_first` (200,300)，坐标兜底）→ **进京证申请页**（鲁MD***7、剩余次数、生效/有效期、**申请办证**按钮；本服务由北京市公安局交通管理局提供）。
+
+**固化功能库**：`wxlib.py`（仓库根，agent 无关，token 走 `CUA_ENV_TOKEN`）——`WeChat` 类封装 `open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（AND：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）；`shm_bytes` / `crash_count`（需 host_exec）。方法学见 SKILL.md。**AT-SPI 可用性**：compose `cua-spacesd` 加 `AT_SPI_BUS_ADDRESS: unix:path=/tmp/run/user/app/at-spi/bus_0` 后 `get_window_state` 能读 wechat + WeChatAppEx 完整子树（`degraded=None`；`tree_format='both'` 拿 element_token + 坐标；`since` diff）。
 
 ## 10. 旧 → 新 差异对照
 

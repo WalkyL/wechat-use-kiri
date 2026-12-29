@@ -1,13 +1,51 @@
 {
   "resolution": "900x1280",
-  "window": { "x": 0, "y": 0, "w": 900, "h": 1280 },
+  "window": {
+    "x": 0,
+    "y": 0,
+    "w": 900,
+    "h": 1280
+  },
   "sidebar": {
     "icon_x": 14,
     "icon_size": 36,
     "icon_pitch": 48,
-    "centers_y": [121, 168, 213, 260, 307, 355, 1196, 1246],
+    "centers_y": [
+      121,
+      168,
+      213,
+      260,
+      307,
+      355,
+      1196,
+      1246
+    ],
     "templates": "templates/shared/wx_side_*.png"
   },
-  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
-  "note": "900x1280 实测: 模板通用 (score 1.0000); 顶部 y 固定 [121..355] (宽度 900 不影响), 底部 = H-84 / H-34; icon_x 恒 14"
+  "match": {
+    "method": "cv2.matchTemplate",
+    "threshold": 0.9,
+    "dedupe_radius_px": 40
+  },
+  "note": "900x1280 实测: 模板通用 (score 1.0000); 顶部 y 固定 [121..355]; 底部 = H-84 / H-34; icon_x 恒 14. mp_search: 小程序面板搜索框/首个结果. jt_search: 京通内\"搜索服务、事项\"框 (564,282) / 进京证办理服务 (200,300).",
+  "mp_search": {
+    "search_box": [
+      683,
+      70
+    ],
+    "result_first": [
+      207,
+      180
+    ]
+  },
+  "jt_search": {
+    "search_box": [
+      564,
+      282
+    ],
+    "result_first": [
+      200,
+      300
+    ]
+  }
 }

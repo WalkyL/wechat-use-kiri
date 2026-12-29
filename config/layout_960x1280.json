@@ -1,0 +1,17 @@
+{
+  "resolution": "960x1280",
+  "window": { "x": 0, "y": 0, "w": 960, "h": 1280 },
+  "sidebar": {
+    "icon_x": 14,
+    "icon_size": 36,
+    "icon_pitch": 48,
+    "centers_y": [121, 168, 213, 260, 307, 355, 1196, 1246],
+    "templates": "templates/shared/wx_side_*.png"
+  },
+  "mp_search": {
+    "search_box": [748, 67],
+    "result_first": [140, 175]
+  },
+  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
+  "note": "960x1280 实测 (2026-12-29): 共享模板 score=1.0000 (36px 固定跨分辨率); 顶部 6 中心 y 固定 [121..355]; 底部 2 = H-84/H-34 = 1196/1246; icon_x 恒 14; 小程序面板右上'搜索'=[748,67], 搜索首结果=[140,175]; 京通首页 960x1280 单栏 (李**您好/扫一扫/亮证/京通码/消息/为您推荐 + 首页/企业/我的, 无左导航)"
+}

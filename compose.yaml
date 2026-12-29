@@ -58,6 +58,9 @@ services:
     environment:
       DISPLAY: :0
       DBUS_SESSION_BUS_ADDRESS: unix:path=/tmp/dbus.base
+      # AT-SPI2 直连 a11y 总线（wechat 容器 /tmp/run/user/app/at-spi/bus_0）:
+      # 会话总线 /tmp/dbus.base 套接字在分辨率切换后丢失, 经 org.a11y.Bus 寻址失败.
+      AT_SPI_BUS_ADDRESS: unix:path=/tmp/run/user/app/at-spi/bus_0
       CUA_ENV_TOKEN: $CUA_ENV_TOKEN
       # External VLM bridge (vlm-bridge.py). CUA_VLM_URL is an
       # OpenAI-compatible base URL, e.g. http://192.168.1.24:1234/v1.
@@ -117,7 +120,7 @@ services:
     # SwiftShader Vulkan renderer allocates command/GPU buffers in shared
     # memory; 64MB is too small and the renderer crashes (white screen).
     # The host has 16GB /dev/shm and the same binary/flags work there.
-    shm_size: 128m
+    shm_size: 192m
     # Networking: enable exactly ONE option.
     # Option 1: Host networking, when you need to import/export chat history.
     # network_mode: host

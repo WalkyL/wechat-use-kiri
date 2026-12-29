@@ -50,7 +50,7 @@ PROTOCOL = '2025-06-18'
 WHITE_THRESHOLD = 0.995      # 全白占比判定阈值（is_white）
 SHM_MIN = 128 * 1024 * 1024  # 确认可用下限（96m/64m 白屏）
 CV_THRESHOLD = 0.62          # cv2.matchTemplate 阈值（唯一精确坐标路径）
-MP_ICON_TEMPLATE = 'wx_side_06_miniprogram_off.png'
+MP_ICON_TEMPLATE = 'templates/shared/wx_side_06_miniprogram_off.png'
 LOGIN_BTN = (140, 300)       # 登录确认窗按钮（窗口本地，900x1280 实测）
 
 
@@ -166,12 +166,13 @@ class WeChat:
         return out.get('windows', []) if isinstance(out, dict) else out
 
     def find_window(self, title=None, app=None):
-        """按 title 精确或 app 名匹配；返回 dict 或 None。"""
+        """按 title 精确 + app 名匹配（AND）；返回 dict 或 None。"""
         for w in self.list_windows(app):
-            if title and w.get('title') == title:
-                return w
-            if app and w.get('app_name') == app:
-                return w
+            if title and w.get('title') != title:
+                continue
+            if app and w.get('app_name') != app:
+                continue
+            return w
         return None
 
     def get_window_state(self, pid, win, **kw):
@@ -183,25 +184,81 @@ class WeChat:
         return self.tool('bring_to_front', {'pid': pid, 'window_id': win})
 
     # ------------------------------------------------------------ input
-    def click(self, pid, win, x, y, foreground=True, bind=True):
-        # 同会话需先 get_window_state 绑定截图上下文（否则 screenshot_context_missing）
-        if bind:
-            try:
-                st = self.get_window_state(pid, win, max_elements=5)
-                # cua-driver click x/y 是 get_window_state 截图帧；大屏(>1.15MP)
-                # 截图被缩放(frame_scale<1, 如 1280x1280 -> 0.8375)。CV2 /capture
-                # 给的是全帧坐标，必须乘 frame_scale 换算到截图帧，否则点击偏移
-                # (实测 1280x1280 点 (32,355) 落到 (38,424))。
-                fs = (st or {}).get('frame_scale') \
-                    if isinstance(st, dict) else None
-                if fs and fs != 1.0:
-                    x, y = x * fs, y * fs
-            except Exception:
-                pass
-        return self.tool('click', {'pid': pid, 'window_id': win, 'x': x,
-                                   'y': y,
-                                   'delivery_mode': 'foreground' if foreground
-                                   else 'background'})
+    def click(self, pid, win, x=None, y=None, foreground=True, bind=True,
+              element_token=None, ui_tree_revision=None):
+        """点击。默认 x/y（窗口本地像素，frame_scale 自动换算）；或 element_token
+        （AT-SPI 元素，get_window_state 树行 [N] → "<snapshot_id>:N"，优先）。
+        """
+        args = {'pid': pid, 'window_id': win,
+                'delivery_mode': 'foreground' if foreground else 'background'}
+        if element_token:
+            args['element_token'] = element_token
+            if ui_tree_revision:
+                args['ui_tree_revision'] = ui_tree_revision
+        else:
+            if x is None or y is None:
+                raise ValueError('click: 需要 x/y 或 element_token')
+            # 同会话需先 get_window_state 绑定截图上下文（否则 screenshot_context_missing）
+            if bind:
+                try:
+                    st = self.get_window_state(pid, win, max_elements=5)
+                    # cua-driver click x/y 是 get_window_state 截图帧；大屏(>1.15MP)
+                    # 截图被缩放(frame_scale<1, 如 1280x1280 -> 0.8375)。CV2 /capture
+                    # 给的是全帧坐标，必须乘 frame_scale 换算到截图帧，否则点击偏移
+                    # (实测 1280x1280 点 (32,355) 落到 (38,424))。
+                    fs = (st or {}).get('frame_scale') \
+                        if isinstance(st, dict) else None
+                    if fs and fs != 1.0:
+                        x, y = x * fs, y * fs
+                except Exception:
+                    pass
+            args['x'], args['y'] = x, y
+        return self.tool('click', args)
+
+    # ------------------------------------------------------------ AT-SPI tree
+    def atspi_tree(self, pid, win, max_elements=2000):
+        """get_window_state 树 → [(row_idx, role, label, cx, cy, token, line)].
+        token = "<snapshot_id>:<row_idx>"（AT-SPI 元素句柄）。
+        """
+        st = self.get_window_state(pid, win, max_elements=max_elements)
+        md = st.get('tree_markdown') or ''
+        snap = st.get('snapshot_id') or ''
+        out = []
+        for line in md.splitlines():
+            m = re.match(r'\s*-\s*\[(\d+)\]\s+([^\]]*?)\s+"([^"]*)"', line)
+            if not m:
+                continue
+            idx, role, label = m.group(1), m.group(2).strip(), m.group(3)
+            fm = re.search(r'@\((\d+),(\d+)\)\s+(\d+)x(\d+)', line)
+            cx = cy = None
+            if fm:
+                x, y, w, h = map(int, fm.groups())
+                cx, cy = x + w // 2, y + h // 2
+            out.append((int(idx), role, label, cx, cy,
+                        '%s:%s' % (snap, idx), line.strip()))
+        return st, out
+
+    def atspi_click(self, pid, win, names, role=None, max_elements=2000,
+                    exact=False):
+        """AT-SPI 树找匹配元素 → element_token 点击。默认两遍：先精确
+        (label == names 之一)，再子串 (n in label)。避免标题类元素误配
+        (如 "京通_搜索" 含 "京通" 却非结果卡片)。返回 (ok, label, token)。
+        """
+        st, els = self.atspi_tree(pid, win, max_elements=max_elements)
+        if st.get('degraded'):
+            return False, None, None
+        passes = [True, False] if not exact else [True]
+        for exact_pass in passes:
+            for idx, r, label, cx, cy, token, line in els:
+                if role is not None and r != role:
+                    continue
+                hit = (label in names) if exact_pass else \
+                      any(n in label for n in names)
+                if hit:
+                    self.click(pid, win, element_token=token,
+                               ui_tree_revision=st.get('ui_tree_revision'))
+                    return True, label, token
+        return False, None, None
 
     def paste(self, text):
         self.tool('clipboard_write', {'text': text})
@@ -339,22 +396,33 @@ class WeChat:
         return False
 
     def open_miniprogram(self, template_path=MP_ICON_TEMPLATE):
-        """点侧栏小程序图标（cv2 模板）→ 小程序窗开（被盖）→ bring_to_front。
+        """点侧栏小程序图标 → 小程序窗开（被盖）→ bring_to_front。
+
+        AT-SPI 优先：wechat 主窗树 '小程序面板' 按钮 element_token 点击
+        （用户要求"能利用辅助树的就用辅助树"）；树退化/未找到 → 回退
+        cv2 模板定位（templates/shared/wx_side_06_miniprogram_off.png）+
+        几何公式（config/layout.json icon_x=14, 顶部中心 y 固定）。
 
         返回小程序窗 dict（app=WeChatAppEx）或 None。
         """
-        cap = self.capture()
         wx = self.find_window(app='wechat')
         if not wx:
             return None
-        # 用几何公式兜底（config/layout.json: icon_x=14, 顶部 6 个中心 y 固定）
-        cand = self.cv_locate(cap, open(template_path, 'rb').read()) \
-            if os.path.exists(template_path) else []
-        if cand:
-            cx, cy, _ = cand[0]
-        else:
-            cx, cy = 32, 355  # 900x1280 实测；其他分辨率按 layout.json 公式
-        self.click(wx['pid'], wx['window_id'], cx, cy)
+        # 面板已开 → 直接带前返回（避免 toggle 关掉已有面板）
+        panel = self.find_window(app='WeChatAppEx')
+        if panel:
+            self.bring_to_front(panel['pid'], panel['window_id'])
+            return panel
+        ok, _, _ = self.atspi_click(wx['pid'], wx['window_id'],
+                                    ['小程序面板'])
+        if not ok:
+            # 回退：cv2 模板 → 几何公式
+            cand = []
+            if template_path and os.path.exists(template_path):
+                cand = self.cv_locate(self.capture(),
+                                      open(template_path, 'rb').read())
+            cx, cy = (cand[0][0], cand[0][1]) if cand else (32, 355)
+            self.click(wx['pid'], wx['window_id'], cx, cy)
         time.sleep(8)
         for _ in range(5):
             win = self.find_window(app='WeChatAppEx')
@@ -364,21 +432,31 @@ class WeChat:
             time.sleep(2)
         return None
 
-    def search_and_open(self, name, search_box=None, result=None,
-                        template_path=None):
-        """搜索小程序并打开（搜索框→键入→回车→点结果→带前）。返回新窗 dict。
+    def open_app(self, name, search_box=None, result=None,
+                 template_path=MP_ICON_TEMPLATE, popup=None, retries=3):
+        """打开微信小程序-<name>（整体流程，AT-SPI 优先，cv2/几何兜底）。
 
-        实测（2026-12-29 京通）：键入名称 + 回车比点'使用过'历史可靠（能搜到
-        未用过的）。search_box/result 为窗口本地像素；默认 None → 按当前分辨率
-        从 config/layout_<res>.json 读 mp_search（search_box/result_first），
-        无配置则回退 900x1280 实测 (683,70)/(207,180)。
+        流程（AT-SPI 优先，用户要求"能利用辅助树的就用辅助树"）：
+          1. 进入小程序入口页：wechat 主窗树 '小程序面板' 按钮 element_token
+             点击；树退化 → 回退 cv2.matchTemplate 定位侧栏'小程序'图标
+             （templates/shared/wx_side_06_miniprogram_off.png，36px）→ 几何公式。
+          2. 搜索：面板树 entry '搜索' → element_token 点击 → 键入 <name>
+             （剪贴板 + Ctrl+V）→ 回车；树退化 → 回退 config mp_search.search_box。
+          3. 打开：面板树 section '<name>'（精确匹配，避免标题误配）→ 点击；
+             树退化 → 回退 config mp_search.result_first。
+          4. 带前：把 title=<name> 的 WeChatAppEx 窗带到前端。
+          5. popup（可选）：若 mini-program 首屏有提示弹窗（如京通'我知道了'），
+             在返回窗前点掉（AT-SPI element_token 点击）。
+
+        参数：search_box/result 为窗口本地像素；None → 按当前分辨率从
+        config/layout_<res>.json 读 mp_search。popup = 弹窗按钮标签（如
+        '我知道了'）。返回打开的小程序窗 dict（app=WeChatAppEx, title=<name>）
+        或 None。
         """
-        mp = self.find_window(app='WeChatAppEx')
+        mp = self.open_miniprogram(template_path)
         if not mp:
-            mp = self.open_miniprogram(template_path)
-            if not mp:
-                return None
-        # 按分辨率读 mp_search（config/layout_<res>.json）
+            return None
+        # 按分辨率读 mp_search（config/layout_<res>.json）作为回退
         if search_box is None or result is None:
             try:
                 res = '%dx%d' % (mp.get('width', 0), mp.get('height', 0))
@@ -390,23 +468,63 @@ class WeChat:
                 pass
         search_box = search_box or (683, 70)
         result = result or (207, 180)
-        self.get_window_state(mp['pid'], mp['window_id'])
-        self.click(mp['pid'], mp['window_id'], *search_box)
-        time.sleep(1)
-        self.paste(name)
-        time.sleep(1)
-        self.press(['Return'])
-        time.sleep(3)
-        self.click(mp['pid'], mp['window_id'], *result)
+        # --- 搜索（AT-SPI 优先）---
+        used_atspi = False
+        ok, _, _ = self.atspi_click(mp['pid'], mp['window_id'], ['搜索'],
+                                    role='entry')
+        if ok:
+            used_atspi = True
+            time.sleep(1)
+            self.paste(name)
+            time.sleep(1)
+            self.press(['Return'])
+            time.sleep(3)
+        else:
+            self.get_window_state(mp['pid'], mp['window_id'])
+            self.click(mp['pid'], mp['window_id'], *search_box)
+            time.sleep(1)
+            self.paste(name)
+            time.sleep(1)
+            self.press(['Return'])
+            time.sleep(3)
+        # --- 打开（AT-SPI 优先）---
+        ok = False
+        if used_atspi:
+            ok, _, _ = self.atspi_click(mp['pid'], mp['window_id'], [name],
+                                        role='section')
+        if not ok:
+            self.click(mp['pid'], mp['window_id'], *result)
         time.sleep(10)
-        # 新窗（title=name）开 → 带前
+        # --- 新窗（title=name）开 → 带前 ---
         for _ in range(5):
             for w in self.list_windows():
                 if w.get('title') == name and w.get('app_name') == 'WeChatAppEx':
                     self.bring_to_front(w['pid'], w['window_id'])
+                    if popup:
+                        # 弹窗可能仍在加载；重试等待出现后点掉。
+                        # popup: str=AT-SPI label；tuple=(x,y) 坐标兜底
+                        # （如京通'我知道了'不在 AT-SPI 树，需坐标 (500,1161)）。
+                        for _ in range(5):
+                            time.sleep(2)
+                            pok = False
+                            if isinstance(popup, str):
+                                pok, _, _ = self.atspi_click(
+                                    w['pid'], w['window_id'], [popup])
+                                if pok:
+                                    break
+                            else:
+                                self.click(w['pid'], w['window_id'],
+                                           popup[0], popup[1])
+                                break  # 坐标兜底：点一次即止
                     return w
             time.sleep(2)
         return None
+
+    # 向后兼容别名
+    def search_and_open(self, name, search_box=None, result=None,
+                        template_path=MP_ICON_TEMPLATE, retries=3):
+        return self.open_app(name, search_box=search_box, result=result,
+                             template_path=template_path, retries=retries)
 
 
 def shm_bytes(host_exec=None):

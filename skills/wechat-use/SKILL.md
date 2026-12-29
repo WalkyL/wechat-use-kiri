@@ -18,9 +18,9 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 微信小程序是 `WeChatAppEx` 容器（`/opt/wechat/RadiumWMPF/runtime/WeChatAppEx`），**不是浏览器**：
 
-- **cua-driver 读不到小程序内容**：`get_window_state` 返回 `AT-SPI was unavailable`（degraded，只有窗口元数据，无子树）。
+- **cua-driver 的 AT-SPI 树可用**：compose `cua-spacesd` 加 `AT_SPI_BUS_ADDRESS: unix:path=/tmp/run/user/app/at-spi/bus_0` 后，`get_window_state` 能读 wechat 主窗 + WeChatAppEx 小程序**完整子树**（`degraded=None`；`tree_format='both'` 拿 element_token + 坐标；`since` 做 diff）。**点击优先 `element_token`**（`wxlib.atspi_click`，两遍匹配：先精确 label==name 再子串，可加 `role` 过滤，防误配如"京通_搜索"标题）。
 - **无 CDP 端口**：微信主进程无 `--remote-debugging-port`，`browser_*` 无法 attach。
-- **结论**：读内容只能 **截图 + VLM 读图**，不能靠 AT-SPI / CDP。点击可靠通道是 **MCP `click`**（窗口像素坐标或 `element_token`）。
+- **结论**：读内容 **AT-SPI 树优先**（label/role/坐标），**判页/兜底** 用 截图 + VLM 读图；点击可靠通道 = **MCP `click`**（`element_token` 或窗口像素坐标）。**AT-SPI 读不到的元素**（如京通"我知道了"弹窗按钮不在树、需坐标 (500,1161)；京通内搜索"进京证办理"服务卡 AT-SPI 坐标 (759,171) 偏移、实际 (200,300)）→ **坐标兜底**。
 
 ## 1. 通道（动作层，容器）
 
@@ -109,13 +109,13 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 **注意**：改 compose 后需 `docker compose up -d wechat cua-spacesd` 重建（会重启 wechat → 登录确认窗点"登录"恢复，非扫码）；重建后 `docker exec wechat-use-kiri-wechat-1 df -h /dev/shm` 验证（应为 **128M**）。若再白屏 → 先按上方 ⟳ / 杀 WeChatAppEx SOP，仍不行才考虑调大 shm（2g）。
 
-**搜索小程序（点搜索框 → 键入名称+回车 → 点结果 → 带前）**——在主页（入口）搜索并打开具体小程序，比硬编码图标坐标可靠（实测 2026-12-29 京通；**键入名称+回车比点'使用过'历史可靠**，能搜到未用过的）：
-1. **VLM 定位搜索框**：模板 = `skills/wechat-use/assets/searchbox.png`（搜索框截图，229×43）。`POST /vlm/locate {"query":"定位小程序页右上角搜索框","templates":[<b64 of searchbox.png>]}`（Bearer）→ `{templates:[{found,x0,y0,x1,y1}]}` → 中心 `((x0+x1)/2, (y0+y1)/2)`。实测 900×1280 → 约 (869,54)（found 区 749,43–990,65）。
-2. **点击搜索框**（MCP `click`，`delivery_mode:"foreground"`）。
-3. **键入名称**（CJK）：`clipboard_write {"text":"<名称>"}`（UTF8_STRING）→ `hotkey {"keys":["ctrl","v"], "delivery_mode":"foreground"}`（**必须前台**——Chromium/Electron 丢弃后台键盘事件，实测）。纯 ASCII 可 `type_text`。
-4. **回车出结果页**：`hotkey {"keys":["Return"],"delivery_mode":"foreground"}` → 小程序搜索**结果页**（搜索框内已有名称；首项即目标）。
-5. **点第一结果卡**：capture → 点首项卡片（900×1280 京通结果约 **(207,180)**；其他分辨率 VLM/几何现定位）→ 目标小程序**新窗**打开（title=名称，`app=WeChatAppEx`）。
-6. **带前**：新窗**被主窗盖住**（openbox 不 raise 新映射窗，实测）→ `bring_to_front(pid, window_id)` → **capture 确认**：地址栏标题变化/页面加载。
+**打开小程序（点侧栏"小程序面板" → 进面板页 → 搜索 → 点结果 → 带前）——用 `wxlib.open_app`（AT-SPI 优先，cv2/几何兜底；实测 2026-12-29 京通，30s 内返回目标窗）**：
+1. **入口**：wechat 主窗树 `[11] push button "小程序面板"`（900×1280 中心 (61,373)）→ `atspi_click`（element_token）；面板已开则直接带前（不 toggle 关掉）。cv2 兜底：`MP_ICON_TEMPLATE`（`templates/shared/wx_side_06_miniprogram_off.png`）定位侧栏图标。
+2. **搜索框**：面板树 `entry "搜索"`（900×1280 (883,81)）→ `atspi_click`（entry）→ **键入名称+回车**（CJK 剪贴板+ctrl+v，**勿点"使用过"历史**，能搜到未用过）。
+3. **点结果**：结果树 **`role='section'` 精确匹配**（先精确 label==name 再子串，防误配文档标题"京通_搜索"）→ 目标小程序新窗开（`app=WeChatAppEx`，title=名称）。
+4. **带前**：`find_window(title, app)`（**AND 逻辑**：title+app 都匹配才返回；原 OR 会误返回面板）→ `bring_to_front(pid, window_id)` → **capture 确认**：地址栏标题变化/页面加载。
+5. **弹窗**：`open_app(name, popup=...)`——`popup` 为 str 时 `atspi_click`（label），为 `(x,y)` 时坐标兜底（**京通"我知道了"不在 AT-SPI 树 → popup=(500,1161)**，点一次即止）。
+6. **京通内搜索**：`jt_search`（config/layout_900x1280.json）= 京通主页"搜索服务、事项"框 `(564,282)`（AT-SPI `[271] section "￼搜索服务、事项"`）→ 键入"进京证"+回车 → 办事服务"进京证办理" → 点卡（**AT-SPI 坐标 (759,171) 偏移，实际 (200,300)**，坐标兜底）→ 进京证申请页（鲁MD***7、剩余次数、生效/有效期、**申请办证**按钮）。
 7. **注意**：搜索框输入时下拉覆盖页面，输入框聚焦后勿再点空白处（会收起下拉）；点结果卡后新窗不自动置前，**必须带前**。
 
 ## 7. 安全红线（不可违反）
@@ -129,8 +129,8 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 | 用途 | 复用 |
 |---|---|
-| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `search_and_open` / `login_recover` / `bring_to_front` / `capture` / `is_white` / `cv_locate` / `resolution` / `lock`；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
-| 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量 |
+| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
+| 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量；**AT-SPI 优先**（element_token），cv2/几何兜底 |
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |
 | 单持有者租约 | `wechat_lock_acquire/renew/release/status`（DSH 工具）或 HTTP `:5802` |
@@ -156,6 +156,6 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 - **agent 零调**：启动 → 桥 `GET /health` 的 `size` → layout.json 公式生成 `centers_y` + shared 模板 → 直接定位（不费劲调）。
 - **cua-driver（MCP）click 坐标是 get_window_state 截图帧**：大屏（>1.15MP，如 1280×1280）截图被缩放（frame_scale=0.8375），CV2 /capture 给的是全帧坐标，**须乘 frame_scale 再 click**（wxlib.click 已自动处理；裸 MCP click 需自己换算，否则点偏——实测 1280×1280 点 (32,355) 落到 (38,424)）。**桥**自动读 `CUA_VLM_SIZE`。
 
-**agent 请求分辨率**：`POST http://192.168.1.35:3214/resolution {"size":"1024x1280"}`（Bearer 同 `CUA_ENV_TOKEN`；白名单 5 个，其他 422；`resolution-ctl` 容器只挂宿主 `docker.sock`、走 Docker Engine API 重建 wechat+cua-spacesd，**不依赖宿主 systemd/docker CLI，任何 Docker 主机 `docker compose up -d` 即起**）→ 等 ~45s → **点一次"登录"确认**（优先 AT-SPI `[1] push button "登录"`；**AT-SPI degraded 时用坐标 click，窗口本地 (140,300)**，foreground click）→ `/health` 的 `size` 验证 → layout.json 公式定位。`GET /resolution` 查当前。
+**agent 请求分辨率**：`POST http://192.168.1.35:3214/resolution {"size":"1024x1280"}`（Bearer 同 `CUA_ENV_TOKEN`；白名单 7 个，其他 422；`resolution-ctl` 容器只挂宿主 `docker.sock`、走 Docker Engine API 重建 wechat+cua-spacesd，**不依赖宿主 systemd/docker CLI，任何 Docker 主机 `docker compose up -d` 即起**）→ 等 ~45s → **点一次"登录"确认**（优先 AT-SPI `[1] push button "登录"`；**AT-SPI degraded 时用坐标 click，窗口本地 (140,300)**，foreground click）→ `/health` 的 `size` 验证 → layout.json 公式定位。`GET /resolution` 查当前。
 
-**已验证 5 分辨率**：1024×768（默认）、1280×1024、1024×1280、900×1280、**1280×1280**。
+**已验证 7 分辨率**：1024×768（默认）、1280×1024、1024×1280、900×1280、**1280×1280**、960×1280、980×1280（`resolution_ctl.py` `ALLOWED` 7 个；960/980 布局见 `config/layout_<res>.json`，980 仅 AT-SPI 流可用，cv2 兜底需补布局）。
