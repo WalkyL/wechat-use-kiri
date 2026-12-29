@@ -260,17 +260,44 @@ class WeChat:
                     return True, label, token
         return False, None, None
 
-    def paste(self, text):
+    def paste(self, text, pid=None, win=None):
+        """CJK 必须走剪贴板：clipboard_write + Ctrl+V（前台，窗口定位）。
+        pid/win 给出时 hotkey 定向该窗口（避免输入落到其他焦点窗口）。"""
         self.tool('clipboard_write', {'text': text})
-        return self.tool('hotkey', {'keys': ['ctrl', 'v'],
-                                    'delivery_mode': 'foreground'})
+        args = {'keys': ['ctrl', 'v'], 'delivery_mode': 'foreground'}
+        if pid is not None and win is not None:
+            args['pid'], args['window_id'] = pid, win
+        return self.tool('hotkey', args)
 
-    def press(self, keys, modifiers=None, foreground=True):
+    def press(self, keys, modifiers=None, foreground=True, pid=None, win=None):
         args = {'keys': keys, 'delivery_mode': 'foreground' if foreground
                 else 'background'}
         if modifiers:
             args['modifiers'] = modifiers
+        if pid is not None and win is not None:
+            args['pid'], args['window_id'] = pid, win
         return self.tool('hotkey', args)
+
+    def run_steps(self, steps, pid=None, win=None, session=None,
+                  foreground_fallback=True, observe=None):
+        """run_steps 单批（窗口保持激活，输入可靠送达；foreground_fallback
+        处理 Electron/忽略后台输入的应用）。steps=[{tool,args},...]。
+        observe: None 跳过；dict 为 get_window_state 参数（或 {} 默认）。
+        """
+        args = {'steps': steps, 'foreground_fallback': foreground_fallback}
+        if pid is not None and win is not None:
+            args['pid'], args['window_id'] = pid, win
+        if session:
+            args['session'] = session
+        if observe is not None:
+            args['observe'] = observe
+        try:
+            return self.tool('run_steps', args, retry=False)
+        except RuntimeError as e:
+            # 焦点恢复失败等非致命：输入可能已送达，仅记录
+            if 'focus' in str(e).lower() or 'not_restored' in str(e).lower():
+                return {'error': str(e)}
+            raise
 
     def scroll(self, pid, win, x, y, dy=3):
         return self.tool('scroll', {'pid': pid, 'window_id': win, 'x': x,
@@ -568,31 +595,40 @@ class WeChat:
                 pass
         search_box = search_box or (283, 68)
         result = result or (301, 737)
-        # --- 搜索（AT-SPI 优先；坐标兜底）---
-        used_atspi = False
-        ok, _, _ = self.atspi_click(pid, win, ['搜索'], role='entry')
-        if ok:
-            used_atspi = True
-            time.sleep(1)
-            self.paste(name)
-            time.sleep(1)
-            self.press(['Return'])
-            time.sleep(3)
-        else:
+        # --- 搜索（AT-SPI 无 role 优先：entry/text '搜索' 通用；坐标兜底）---
+        # 点击搜索框后**分步**：ctrl+a → 剪贴板+Ctrl+V → 回车。每步独立调用，
+        # **不能用 run_steps 单批**——搜索下拉是瞬态弹窗，会**抢占焦点**，
+        # 批内后续 ctrl+v/Return 落在弹窗上，输入丢失（实测 0 字）。
+        # 独立调用间 driver 重新定向主窗，输入才可靠。CJK 必须走剪贴板。
+        ok, _, _ = self.atspi_click(pid, win, ['搜索'])
+        if not ok:
             self.click(pid, win, *search_box)
-            time.sleep(1)
-            self.paste(name)
-            time.sleep(1)
-            self.press(['Return'])
-            time.sleep(3)
-        # --- 打开（AT-SPI 优先；坐标兜底）---
-        ok = False
-        if used_atspi:
-            ok, _, _ = self.atspi_click(pid, win, [name], role='section')
+        time.sleep(1)
+        self.press(['ctrl', 'a'], pid=pid, win=win)
+        time.sleep(0.5)
+        self.paste(name, pid=pid, win=win)
+        time.sleep(1.5)  # 等搜索下拉异步加载
+        self.press(['Return'], pid=pid, win=win)
+        time.sleep(4)
+        # --- 直接验证：输入精确名称 + 回车通常**直接打开**精确匹配的服务号
+        # 聊天窗**（实测 '北京市海淀医院服务号' 回车即开窗，无需点结果）。
+        # 先查 find_window，避免下方 atspi_click/坐标点击误点通讯录联系人。---
+        w = self._open_verify(pid, name, retries)
+        if w:
+            if menu:
+                self.service_menu(w['pid'], w['window_id'], menu)
+            return w
+        # --- 兜底：点搜索结果（AT-SPI 无 role 优先：section/list item 通用；
+        # 坐标兜底——仅当结果**不在**主窗树（瞬态弹窗）时才会走到，且可能误点
+        # 通讯录列表，故放在 find_window 失败之后）。---
+        ok, _, _ = self.atspi_click(pid, win, [name])
         if not ok:
             self.click(pid, win, *result)
         time.sleep(5)
-        # --- 聊天窗（title=name, app=wechat）带前 ---
+        return self._open_verify(pid, name, retries, menu=menu)
+
+    def _open_verify(self, pid, name, retries=3, menu=None):
+        """找 title=name, app=wechat 聊天窗，带前；可选点底部菜单。返回 w 或 None。"""
         for _ in range(retries):
             w = self.find_window(title=name, app='wechat')
             if w:
@@ -611,13 +647,36 @@ class WeChat:
         labels: str 或 list；menu_cfg: {label:(x,y)}，None → config
         `service_menu`（layout_<res>.json）或内置 900×1280 默认。
         返回点中的 label（str）或 None（labels 不在配置则返回 None，不误点）。
+
+        **通用化**：服务号底部菜单恒为 3 个等宽按钮，语义槽位稳定
+        （槽0=医院信息/医院概况，槽1=就医服务/就医指南，槽2=个人中心/便民
+        服务），坐标与 label 无关、跨账号通用（900×1280 实测
+        x=[283,560,833]，y=1269）。匹配：① config 精确表 → ② 语义槽位几何。
         """
         if isinstance(labels, str):
             labels = [labels]
+        # ① config 精确表
         cfg = menu_cfg or self._service_menu_cfg(pid, win)
         for lab in labels:
             if lab in cfg:
                 self.click(pid, win, *cfg[lab])
+                time.sleep(2)
+                return lab
+        # ② 语义槽位几何（label 无关，跨账号通用）
+        slots = {'医院信息': 0, '医院概况': 0,
+                 '就医服务': 1, '就医指南': 1,
+                 '个人中心': 2, '便民服务': 2}
+        try:
+            sst = self.get_window_state(pid, win, include_tree=False)
+            w = sst.get('width') or 900
+            h = sst.get('height') or 1280
+        except Exception:
+            w, h = 900, 1280
+        xs = [int(283 * w / 900), int(560 * w / 900), int(833 * w / 900)]
+        y = int(1269 * h / 1280)
+        for lab in labels:
+            if lab in slots:
+                self.click(pid, win, xs[slots[lab]], y)
                 time.sleep(2)
                 return lab
         return None
