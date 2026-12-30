@@ -247,9 +247,10 @@ wx.cleanup_appex(mode='kill', host_exec=host_exec)    # 崩溃恢复：直接强
 | `read_messages('文件传输助手')` | 3/3 | **AT-SPI 消息列表**（list item，x>300；时间戳过滤） | ~27s（其中 `_open_chat` ground ~25s） |
 | `read_article()` | 3/3 | 收藏"链接"双击（AT-SPI）→ 文章窗（`with_text=False` 测定位） | ~11.5s |
 | `list_sessions()` | 3/3 | **ground 读**左侧会话列表（**不在 AT-SPI 树**） | ~24-39s |
+| `send_file()` | 3/3 | 📁无GTK对话框 → **受限回退文本**（清输入框 + `[文件] 文件名` + Enter） | ~37s |
 
 **要点**：
 - `read_messages`/`list_sessions` 的 ground 慢（25-39s），**AT-SPI 消息列表是秒级**；会话列表 ground 标题有 OCR 微误差。
 - `open_service` 回车会开"搜一搜"并**弄坏主窗 AT-SPI 树**（degraded 19 元素）→ 改**不回车点红头像行**。
 - `search_box` 修正为 `(160,55)`（旧 `(283,68)` 点在"+"钮上）。
-- 未测 `send_file`（受限回退文本，见 §8.2）。
+- `send_file` 受限回退（📁 无 GTK 对话框）：回退前**清输入框**（防拼接旧草稿），见 §8.2。
