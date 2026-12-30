@@ -118,13 +118,14 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 6. **京通内搜索**：`jt_search`（config/layout_900x1280.json）= 京通主页"搜索服务、事项"框 `(564,282)`（AT-SPI `[271] section "￼搜索服务、事项"`）→ 键入"进京证"+回车 → 办事服务"进京证办理" → 点卡（**AT-SPI 坐标 (759,171) 偏移，实际 (200,300)**，坐标兜底）→ 进京证申请页（鲁MD***7、剩余次数、生效/有效期、**申请办证**按钮）。
 7. **注意**：搜索框输入时下拉覆盖页面，输入框聚焦后勿再点空白处（会收起下拉）；点结果卡后新窗不自动置前，**必须带前**。
 
-**打开服务号（公众号）——用 `wxlib.open_service`（AT-SPI 优先；实测 2026-12-29 北京大学人民医院服务号 + 2026-12-30 北京市海淀医院服务号/北京市海淀医院，16s）**：
+**打开服务号（公众号）——用 `wxlib.open_service`（AT-SPI 优先；实测 2026-12-29 北京大学人民医院服务号 + 2026-12-30 北京市海淀医院服务号/北京市海淀医院，16s；**基线 2026-12-30 '北京普惠健康保' 3/3**）**：
 1. **与 open_app 的区别**：服务号打开后是**微信主窗里的聊天窗**（`app_name='wechat'`，title=服务号名），**不是 WeChatAppEx**；`open_app` 硬编码 `find_window(app='WeChatAppEx')` 匹配不到，**必须用 open_service**。
-2. **搜索（分步独立调用）**：`atspi_click(['搜索'])`（无 role，匹配 entry/text "搜索"）→ 坐标兜底 `svc_search.search_box (283,68)` → `ctrl+a`（清残留）→ **CJK 剪贴板+Ctrl+V**（`paste(name)`）→ 回车。**每步独立调用，不能用 `run_steps` 单批**——搜索下拉是瞬态弹窗，会**抢占焦点**，批内后续 ctrl+v/Return 落在弹窗上、输入丢失（实测 0 字）；独立调用间 driver 重新定向主窗，输入才可靠。
-3. **直接验证（先于点结果）**：输入**精确全名** + 回车**直接打开**精确匹配的服务号聊天窗（实测 '北京市海淀医院服务号' / '北京市海淀医院' 回车即开窗，**无需点结果**）→ `find_window(title=名称, app='wechat')`。**名称必须带"市"**（真实账号 `北京市海淀医院` / `北京市海淀医院服务号`；字面 '北京海淀医院'（无市）不匹配任何账号，返回 None——不误点）。**多结果兜底**：回车**不中**（精确名不再是唯一/首选结果时回车开"搜一搜"web 页而非聊天窗，实测 '北京普惠健康保'：下拉含 5 条搜索建议 + 服务号 + 小程序，回车开 "北京普惠健康保 - 搜一搜" 新窗）→ **重开搜索下拉再点"服务号"区精确名行 `svc_row (145,343)`**（`config svc_search.svc_row`，900×1280；依赖下拉中"搜索"区结果数，仅供兜底；atspi 能读到下拉行则优先）。**勿点 `(301,737)`**（那是单结果时旧兜底，多结果会误点通讯录联系人）。
-4. **带前**：`find_window(title=名称, app='wechat')` → `bring_to_front`。
-5. **底部菜单**：`service_menu(pid, win, labels)`——**必须坐标点击**（`config service_menu`：医院信息 (283,1269) / 就医服务 (560,1269) / 个人中心 (833,1269)@900×1280）。**服务号底部菜单是自定义绘制，AT-SPI `push button` 点不动（实测点"就医服务"无效）**；坐标点击才弹子菜单（实测"就医服务"→ 医学知识/电子票据/就诊人管理/我的订单/个人中心 5 项；"医院概况"→ 微官网/医院介绍/医院新闻/医院交通/宣传矩阵 5 项）。**通用化**：① config 精确表 → ② **语义槽位几何兜底**（槽0=医院信息/医院概况，槽1=就医服务/就医指南，槽2=个人中心/便民服务；x=[283,560,833]@900×1280，y=1269）——跨服务号账号通用，`labels` 均不识别则**返回 None 不误点**。
-6. **示例**：`open_service('北京市海淀医院服务号', menu='医院概况')`（菜单返回 popup 5 项）；`open_service('北京大学人民医院服务号', menu='就医服务')`；`open_service('北京普惠健康保')`（多结果走 svc_row 兜底，实测 11s 开窗，底部 产品详情/立即参保/服务中心）。
+2. **搜索（分步独立调用，不回车）**：`atspi_click(['搜索'])`（无 role，匹配 entry/text "搜索"）→ 坐标兜底 `svc_search.search_box (160,55)`（**实测 2026-12-30 修正**：旧 `(283,68)` 点在"+"钮上、不进搜索框，坐标兜底失效）→ `ctrl+a`（清残留）→ **CJK 剪贴板+Ctrl+V**（`paste(name)`）→ **不回车**。**每步独立调用，不能用 `run_steps` 单批**——搜索下拉是瞬态弹窗，会**抢占焦点**，批内后续 ctrl+v/Return 落在弹窗上、输入丢失（实测 0 字）；独立调用间 driver 重新定向主窗，输入才可靠。
+3. **点服务号行（主路径，先于点结果）**：下拉中**服务号红头像行**——`_svc_row_by_icon` 动态红扫描（`/capture` 图标列 x≈0.089-0.139W、y≈0.086-0.37H 第一个红色 cluster = 服务号红头像；网络搜索灰🔍在上、最近使用小程序红头像在下，取第一个；**无 VLM/LLM**）→ 点击 → `find_window(title=名称, app='wechat')`。红扫描失败再 ground（"服务号"分组精确名行），最后 atspi/svc_row 兜底。
+4. **回车兜底（case A 精确匹配直开）**：点行不中 → 回车（实测 '北京市海淀医院服务号' / '北京市海淀医院' 回车即开窗，**无需点结果**）。**名称必须带"市"**（真实账号 `北京市海淀医院` / `北京市海淀医院服务号`；字面 '北京海淀医院'（无市）不匹配任何账号，返回 None——不误点）。**回车开"搜一搜"不直开**（'北京普惠健康保'：下拉含 5 条搜索建议 + 服务号 + 小程序，回车开 "北京普惠健康保 - 搜一搜" 新窗）→ **兜底2**：`cleanup_appex('close')` 关"搜一搜"窗（**它弄坏主窗 AT-SPI 树**——degraded 19 元素、读不到搜索框/会话）→ 重开下拉重试点服务号行。**勿点 `(301,737)`**（那是单结果时旧兜底，多结果会误点通讯录联系人）。
+5. **带前**：`find_window(title=名称, app='wechat')` → `bring_to_front`。
+6. **底部菜单**：`service_menu(pid, win, labels)`——**必须坐标点击**（`config service_menu`：医院信息 (283,1269) / 就医服务 (560,1269) / 个人中心 (833,1269)@900×1280）。**服务号底部菜单是自定义绘制，AT-SPI `push button` 点不动（实测点"就医服务"无效）**；坐标点击才弹子菜单（实测"就医服务"→ 医学知识/电子票据/就诊人管理/我的订单/个人中心 5 项；"医院概况"→ 微官网/医院介绍/医院新闻/医院交通/宣传矩阵 5 项）。**通用化**：① config 精确表 → ② **语义槽位几何兜底**（槽0=医院信息/医院概况，槽1=就医服务/就医指南，槽2=个人中心/便民服务；x=[283,560,833]@900×1280，y=1269）——跨服务号账号通用，`labels` 均不识别则**返回 None 不误点**。
+7. **示例**：`open_service('北京市海淀医院服务号', menu='医院概况')`（菜单返回 popup 5 项）；`open_service('北京大学人民医院服务号', menu='就医服务')`；`open_service('北京普惠健康保')`（点服务号红头像行，实测基线 3/3，底部 产品详情/立即参保/服务中心）。
 
 ## 6.2 收藏"链接"分类批量复制文章 URL（wxlib.fav_copy_links，实测 79 篇）
 
@@ -167,7 +168,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 | 用途 | 复用 |
 |---|---|
-| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ **`open_service`（服务号聊天窗：搜索分步独立调用 + 回车直开精确匹配 + 多结果重开下拉点 `svc_row` 兜底 + 底部菜单坐标点击 `service_menu`（语义槽位通用化））** / `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）/ **`_main_pidwin`**（主窗定位，`app_name=='wechat'` 过滤，防误配 WeChatAppEx 视频号窗）/ **`_open_chat`**（打开会话，ground 精确匹配）/ **`send_message`**（文本发送，CJK 剪贴板 + Enter）/ **`read_messages`**（消息区 ground 结构化）/ **`send_file`**（📁 无 GTK 对话框 → 回退文本，受限见 §8.2）/ **`read_article`**（收藏文章双击 → 文章窗 → VLM 读正文）/ **`list_sessions`**（会话列表 VLM describe，标题+未读）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
+| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ **`open_service`（服务号聊天窗：搜索分步独立调用 + 点服务号红头像行 `_svc_row_by_icon`（无 VLM）+ 回车直开精确匹配兜底 + 关"搜一搜"窗重开下拉兜底2 + 底部菜单坐标点击 `service_menu`（语义槽位通用化））** / `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）/ **`_main_pidwin`**（主窗定位，`app_name=='wechat'` 过滤，防误配 WeChatAppEx 视频号窗）/ **`_open_chat`**（打开会话，ground 精确匹配）/ **`send_message`**（文本发送，CJK 剪贴板 + Enter）/ **`read_messages`**（**AT-SPI 消息列表**读，ground 兜底）/ **`send_file`**（📁 无 GTK 对话框 → 回退文本，受限见 §8.2）/ **`read_article`**（收藏文章双击 → 文章窗 → VLM 读正文；`with_text=False` 测定位）/ **`list_sessions`**（会话列表 **ground** 读，不在 AT-SPI 树）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
 | 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量；**AT-SPI 优先**（element_token），cv2/几何兜底 |
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |
@@ -181,10 +182,10 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 | 方法 | 说明 |
 |---|---|
 | `send_message(name, text)` | `_open_chat`（ground 精确匹配，防误配"文件传输助手图片转文字"）+ 剪贴板 + Enter 发送。实测发"测试-发送消息2-67890"到文件传输助手；**Enter 有效，点"发送"按钮无效**。只发文件传输助手（红线 §7）。 |
-| `read_messages(name, n)` | 消息区 ground 结构化读（比 describe 可靠；describe 曾误判"视频教程"）。返回 `{ok, messages, elements}`。 |
+| `read_messages(name, n)` | **AT-SPI 优先**读消息区：`role='list' label='消息'` 的 `list item`（label=文本，x>300），时间戳（HH:MM / 星期X HH:MM）过滤——实测 2026-12-30 秒级、12 条；ground 兜底（30.7s 且混入顶部"AI搜索每月白送"推荐卡）。返回 `{ok, messages, elements}`。 |
 | `send_file(name, path)` | 微信 Linux 4.1.13 📁(文件)按钮点击**无 GTK 文件对话框**（容器缺运行中的 `xdg-desktop-portal`；`portal-gtk` 报 cannot open display，`portal` 报 GTK backend 连接超时）；Ctrl+V 粘贴文件/图片无效（微信不读外部 X11 uri-list）。**受限**：回退发送"[文件] 文件名"文本（`mode='text-fallback'`）。 |
-| `read_article(title)` | 收藏"链接"分类文章**双击** → 文章窗（title=微信, pid≠主窗）→ 关服务号窗（防挡）→ VLM 读正文。实测读"扔掉 PD 和 QEMU，我自己写了个开源虚拟机"（Akarin Lab）。**服务号独立窗消息区空白**（网络加载失败），改用收藏文章。 |
-| `list_sessions()` | 主窗会话列表 VLM describe（标题+未读红点）。实测 15 会话（服务号1/何总粉丝23/...）。VLM 倾向读有红点会话；上方无未读会话可能不列。 |
+| `read_article(title, with_text=True)` | 收藏"链接"分类文章**双击** → 文章窗（title=微信, pid≠主窗）→ 关服务号窗（防挡）→ VLM 读正文（`with_text=False` 跳过 describe，**基线测定位**）。实测读"扔掉 PD 和 QEMU，我自己写了个开源虚拟机"（Akarin Lab）**基线 3/3**。**双击可能误触发"退出登录"对话框**（AT-SPI 检测不到）→ 必须截图确认，`scope=desktop` 点 (500,674) **取消**（禁点确定）。**服务号独立窗消息区空白**（网络加载失败），改用收藏文章。 |
+| `list_sessions()` | **ground 读**左侧会话列表（标题；**不在 AT-SPI 树**——实测 0 list item，自定义渲染）。实测 2026-12-30 19 会话 ~39s（标题有 OCR 微误差）。VLM describe 倾向读"有未读红点"会话，上方无未读可能不列。 |
 
 ### 8.1 清理小程序（cleanup_appex）决策与事实
 
@@ -233,3 +234,22 @@ wx.cleanup_appex(mode='kill', host_exec=host_exec)    # 崩溃恢复：直接强
 **agent 请求分辨率**：`POST http://192.168.1.35:3214/resolution {"size":"1024x1280"}`（Bearer 同 `CUA_ENV_TOKEN`；白名单 7 个，其他 422；`resolution-ctl` 容器只挂宿主 `docker.sock`、走 Docker Engine API 重建 wechat+cua-spacesd，**不依赖宿主 systemd/docker CLI，任何 Docker 主机 `docker compose up -d` 即起**）→ 等 ~45s → **点一次"登录"确认**（优先 AT-SPI `[1] push button "登录"`；**AT-SPI degraded 时用坐标 click，窗口本地 (140,300)**，foreground click）→ `/health` 的 `size` 验证 → layout.json 公式定位。`GET /resolution` 查当前。
 
 **已验证 7 分辨率**：1024×768（默认）、1280×1024、1024×1280、900×1280、**1280×1280**、960×1280、980×1280（`resolution_ctl.py` `ALLOWED` 7 个；960/980 布局见 `config/layout_<res>.json`，980 仅 AT-SPI 流可用，cv2 兜底需补布局）。
+
+## 10. 成功率基线（AT-SPI + 像素/ground，无 LLM describe）
+
+2026-12-30 @900×1280，每动作 3 次，仅 **AT-SPI 树 + 确定性像素/ground**（**不含 `vlm describe`**）：
+
+| 动作 | 成功率 | 路径 | 耗时/次 |
+|---|---|---|---|
+| `open_chat('文件传输助手')` | 3/3 | 搜索 + ground 精确匹配 + 点击 | ~25s（ground） |
+| `open_service('北京普惠健康保')` | 3/3 | 搜索（不回车）→ **点服务号红头像行**（`_svc_row_by_icon`，无 VLM） | ~10s |
+| `send_message('文件传输助手')` | 3/3 | `_open_chat` + 剪贴板 + Enter | ~30s |
+| `read_messages('文件传输助手')` | 3/3 | **AT-SPI 消息列表**（list item，x>300；时间戳过滤） | ~27s（其中 `_open_chat` ground ~25s） |
+| `read_article()` | 3/3 | 收藏"链接"双击（AT-SPI）→ 文章窗（`with_text=False` 测定位） | ~11.5s |
+| `list_sessions()` | 3/3 | **ground 读**左侧会话列表（**不在 AT-SPI 树**） | ~24-39s |
+
+**要点**：
+- `read_messages`/`list_sessions` 的 ground 慢（25-39s），**AT-SPI 消息列表是秒级**；会话列表 ground 标题有 OCR 微误差。
+- `open_service` 回车会开"搜一搜"并**弄坏主窗 AT-SPI 树**（degraded 19 元素）→ 改**不回车点红头像行**。
+- `search_box` 修正为 `(160,55)`（旧 `(283,68)` 点在"+"钮上）。
+- 未测 `send_file`（受限回退文本，见 §8.2）。

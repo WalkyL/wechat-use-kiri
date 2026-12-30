@@ -596,11 +596,11 @@ class WeChat:
                     svc_row = tuple(ss['svc_row'])
             except Exception:
                 pass
-        search_box = search_box or (283, 68)
+        search_box = search_box or (160, 55)
         result = result or (301, 737)
-        svc_row = svc_row or (145, 343)
+        svc_row = svc_row or (145, 337)
         # --- 搜索（AT-SPI 无 role 优先：entry/text '搜索' 通用；坐标兜底）---
-        # 点击搜索框后**分步**：ctrl+a → 剪贴板+Ctrl+V → 回车。每步独立调用，
+        # 点击搜索框后**分步**：ctrl+a → 剪贴板+Ctrl+V。每步独立调用，
         # **不能用 run_steps 单批**——搜索下拉是瞬态弹窗，会**抢占焦点**，
         # 批内后续 ctrl+v/Return 落在弹窗上，输入丢失（实测 0 字）。
         # 独立调用间 driver 重新定向主窗，输入才可靠。CJK 必须走剪贴板。
@@ -611,24 +611,34 @@ class WeChat:
         self.press(['ctrl', 'a'], pid=pid, win=win)
         time.sleep(0.5)
         self.paste(name, pid=pid, win=win)
-        time.sleep(1.5)  # 等搜索下拉异步加载
+        time.sleep(2.5)  # 等搜索下拉异步加载
+        # --- 直接点"服务号"账号行（**不回车**）---
+        # 回车会开"搜一搜"web 新窗（WeChatAppEx，title=微信）并**弄坏主窗
+        # AT-SPI 树**（degraded → 19 元素，读不到搜索框/会话，实测 2026-12-30），
+        # 使后续重搜只能靠坐标。故**先点服务号行**（下拉里服务号红头像：网络
+        # 搜索结果灰🔍在上、最近使用小程序红头像在下；红扫描取第一个红
+        # cluster）。红扫描失败再 ground，最后 atspi/svc_row。---
+        w = self._open_service_row(pid, win, name, svc_row, retries)
+        if w:
+            if menu:
+                self.service_menu(w['pid'], w['window_id'], menu)
+            return w
+        # --- 兜底1：Enter 直开（精确匹配首选，实测 '北京市海淀医院服务号'
+        # 回车即开窗，无需点结果；'北京普惠健康保' 回车开"搜一搜"不直开）---
         self.press(['Return'], pid=pid, win=win)
         time.sleep(4)
-        # --- 直接验证：输入精确名称 + 回车通常**直接打开**精确匹配的服务号
-        # 聊天窗**（实测 '北京市海淀医院服务号' 回车即开窗，无需点结果）。
-        # 先查 find_window，避免下方 atspi_click/坐标点击误点通讯录联系人。---
         w = self._open_verify(pid, name, retries)
         if w:
             if menu:
                 self.service_menu(w['pid'], w['window_id'], menu)
             return w
-        # --- 兜底：多结果时回车开"搜一搜"页而非服务号聊天窗（实测
-        # '北京普惠健康保'：下拉含 5 条搜索建议 + 服务号 + 小程序，回车开
-        # "北京普惠健康保 - 搜一搜"新窗，不直开聊天窗）。此时主窗搜索框已清
-        # 空、下拉已收，需**重开下拉再点"服务号"区的精确名行（svc_row）**。
-        # 注：svc_row 是"服务号"区首行屏幕坐标（900×1280 实测 (145,343)），
-        # 依赖下拉中"搜索"区结果数（下拉随结果数伸缩），仅供兜底；若 atspi
-        # 能读到下拉行（role=section 精确匹配）则优先。---
+        # --- 兜底2：回车开的"搜一搜"窗会盖住主窗、弄坏 AT-SPI 树 → 先
+        # cleanup_appex('close') 关掉，再重开下拉重试一次（red-scan 优先）---
+        try:
+            self.cleanup_appex('close')
+        except Exception:
+            pass
+        time.sleep(1)
         self.bring_to_front(pid, win)
         time.sleep(1)
         ok, _, _ = self.atspi_click(pid, win, ['搜索'])
@@ -638,13 +648,99 @@ class WeChat:
         self.press(['ctrl', 'a'], pid=pid, win=win)
         time.sleep(0.5)
         self.paste(name, pid=pid, win=win)
-        time.sleep(1.5)  # 等下拉异步加载
-        # 先 atspi_click（下拉是瞬态弹窗，主窗树可能无该行），坐标兜底 svc_row。
-        ok, _, _ = self.atspi_click(pid, win, [name])
-        if not ok:
-            self.click(pid, win, *svc_row)
+        time.sleep(2.5)
+        return self._open_service_row(pid, win, name, svc_row, retries)
+
+    def _open_service_row(self, pid, win, name, svc_row=(145, 337),
+                          retries=3):
+        """点搜索下拉"服务号"账号行并验证开窗（red-scan 优先 → ground →
+        atspi → svc_row）。前提：搜索下拉已打开（paste 名称后未回车）。
+        返回聊天窗 dict（app=wechat, title=name）或 None。
+        """
+        hit = False
+        try:
+            loc = self._svc_row_by_icon(pid, win)
+            if loc:
+                self.click(pid, win, loc[0], loc[1], foreground=True)
+                hit = True
+        except Exception:
+            pass
+        if not hit:
+            try:
+                loc = self.vlm('ground',
+                               '搜索下拉中"服务号"分组下名称精确为"%s"的那一行'
+                               '（不是网络搜索结果/最近使用/聊天记录），返回'
+                               '中心坐标' % name)
+                els = loc.get('elements', []) if isinstance(loc, dict) else []
+                if els:
+                    e = els[0]
+                    cx = e.get('x', 0) + e.get('w', 0) // 2
+                    cy = e.get('y', 0) + e.get('h', 0) // 2
+                    self.click(pid, win, cx, cy, foreground=True)
+                    hit = True
+            except Exception:
+                pass
+        if not hit:
+            ok, _, _ = self.atspi_click(pid, win, [name])
+            if not ok:
+                self.click(pid, win, *svc_row)
         time.sleep(5)
-        return self._open_verify(pid, name, retries, menu=menu)
+        return self._open_verify(pid, name, retries)
+
+    def _svc_row_by_icon(self, pid, win):
+        """动态定位搜索下拉"服务号"账号行（**无 VLM，纯像素**）。
+
+        /capture 截图里，搜索下拉的图标列（x 约 0.089-0.139 W @900 宽）第一个
+        红色 cluster = 服务号账号红头像：网络搜索结果是灰色 🔍、服务号红头像
+        在"最近使用过的小程序"红头像**之上**（实测 2026-12-30 '北京普惠健康保'：
+        服务号 (322-353)、小程序 (418-449)，取第一个 → 服务号）。分辨率自适应
+        （比例缩放）。返回点击点 (cx, cy)（红头像中心 + 右侧 45px 行文字，落
+        行内）或 None（无红色 cluster）。
+
+        前提：调用方已打开搜索下拉（paste 名称后未回车）。下拉不在 AT-SPI 树
+        （瞬态弹窗，实测 get_window_state 读不到下拉行），坐标/像素是唯一通道。
+        """
+        try:
+            st = self.get_window_state(pid, win, include_tree=False)
+            W = st.get('width') or 900
+            H = st.get('height') or 1280
+        except Exception:
+            W, H = 900, 1280
+        png = self.capture()
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert('RGB')
+        px = im.load()
+        x0, x1 = int(0.089 * W), int(0.139 * W)
+        y0, y1 = int(0.086 * H), int(0.37 * H)   # ~110..474 @1280
+        clusters = []
+        cur = None
+        for y in range(y0, y1):
+            cnt = 0
+            xs = []
+            for x in range(x0, x1):
+                r, g, b = px[x, y]
+                if r > 150 and g < 90 and b < 90:
+                    cnt += 1
+                    xs.append(x)
+            if cnt > 3:
+                if cur is None:
+                    cur = [y, y, xs]
+                else:
+                    cur[1] = y
+                    cur[2] += xs
+            else:
+                if cur:
+                    clusters.append(cur)
+                    cur = None
+        if cur:
+            clusters.append(cur)
+        if not clusters:
+            return None
+        c = clusters[0]
+        cy = (c[0] + c[1]) // 2
+        cx = (min(c[2]) + max(c[2])) // 2 + int(0.05 * W)  # 行文字（头像右侧）
+        return cx, cy
 
     def _open_verify(self, pid, name, retries=3, menu=None):
         """找 title=name, app=wechat 聊天窗，带前；可选点底部菜单。返回 w 或 None。"""
@@ -963,29 +1059,53 @@ class WeChat:
         return {'ok': True, 'verify': verify}
 
     def read_messages(self, name, n=8, search_box=(120, 57)):
-        """打开会话 -> ground 读消息区元素（结构化，比 describe 可靠）。
-        重试最多 3 次（VLM 偶发空）。只收消息区（x>300）。
+        """打开会话 -> 读右侧"消息"列表（**AT-SPI 优先**，确定性、快）。
+        AT-SPI 树把每条消息暴露为 role='list item'（label=文本，x>300 右侧
+        消息区）；时间戳（HH:MM / 星期X HH:MM）过滤掉。ground 仅作兜底
+        （实测 2026-12-30：AT-SPI 秒级 12 条；ground 30.7s 且混入顶部
+        "AI搜索每月白送"推荐卡，不准）。只收消息区（x>300）。
         返回 {ok, messages: [text,...], elements: [...]}。"""
+        import re as _re
         pid, win = self._open_chat(name, search_box)
         if not pid:
             return {'ok': False, 'reason': 'no main window'}
+        ts_pat = _re.compile(
+            r'^(?:\d{1,2}:\d{2}|星期[一二三四五六日天]\s*\d{1,2}:\d{2})$')
         msgs = []
         for attempt in range(3):
             try:
-                loc = self.vlm('ground',
-                               '右侧聊天记录区（顶部标题下方到底部输入框上方）'
-                               '的每条消息文本。只返回消息文本元素。')
-                els = loc.get('elements', []) if isinstance(loc, dict) else []
-                msgs = [{'text': (e.get('text') or '').strip(),
-                         'x': e.get('x'), 'y': e.get('y')}
-                        for e in els
-                        if (e.get('x') or 0) > 300
-                        and len((e.get('text') or '').strip()) > 1]
-                if msgs:
+                st, els = self.atspi_tree(pid, win, max_elements=2500)
+                cur = []
+                for idx, r, label, cx, cy, token, line in els:
+                    if r == 'list item' and cx and cx > 300 and label:
+                        text = (label or '').strip()
+                        if text and not ts_pat.match(text):
+                            cur.append({'text': text, 'x': cx, 'y': cy})
+                if cur:
+                    msgs = cur
                     break
             except Exception:
                 pass
             time.sleep(2)
+        if not msgs:
+            # ground 兜底（AT-SPI 读不到消息区时）
+            for attempt in range(2):
+                try:
+                    loc = self.vlm('ground',
+                                   '右侧聊天记录区（顶部标题下方到底部输入框'
+                                   '上方）的每条消息文本。只返回消息文本元素。')
+                    els = (loc.get('elements', [])
+                           if isinstance(loc, dict) else [])
+                    msgs = [{'text': (e.get('text') or '').strip(),
+                             'x': e.get('x'), 'y': e.get('y')}
+                            for e in els
+                            if (e.get('x') or 0) > 300
+                            and len((e.get('text') or '').strip()) > 1]
+                    if msgs:
+                        break
+                except Exception:
+                    pass
+                time.sleep(2)
         msgs.sort(key=lambda m: (m.get('y') or 0, m.get('x') or 0))
         texts = [m['text'] for m in msgs]
         return {'ok': True, 'messages': texts[-n:], 'elements': msgs}
@@ -1036,11 +1156,14 @@ class WeChat:
                         'xdg-desktop-portal）；已发送文件名文本',
                 'path': str(path)}
 
-    def read_article(self, title=None, prompt=None, out_path='/tmp/article.png'):
+    def read_article(self, title=None, prompt=None, out_path='/tmp/article.png',
+                     with_text=True):
         """读取公众号文章：收藏"链接"分类文章 → 双击打开 → VLM 读正文。
         流程（实测）：关服务号窗（防挡）→ 主窗点"收藏" → list item
         "链接..."（可选 title 子串匹配）双击 → 文章窗（title=微信,
         pid≠主窗）→ bring_to_front → VLM describe 正文。
+        with_text=False：跳过 describe（**基线用**：只测双击定位成功率，
+        不依赖 VLM describe），返回 {ok, title, image_path}。
         返回 {ok, title, text}。"""
         pid, win = self._main_pidwin()
         if not pid:
@@ -1101,37 +1224,40 @@ class WeChat:
                 open(out_path, 'wb').write(img)
         except Exception:
             pass
+        if not with_text:
+            return {'ok': True, 'title': got_title or title,
+                    'image_path': out_path}
         desc = self.vlm('describe', prompt or
                         '这是微信公众平台的一篇文章。请给出：文章标题、'
                         '作者、正文开头（前2段）。用中文，只陈述内容。')
         return {'ok': True, 'title': got_title or title, 'text': str(desc)}
 
     def list_sessions(self, prompt=None):
-        """列出会话（标题+未读消息数）。主窗会话列表 VLM describe 读。
-        实测：VLM 倾向读"有未读红点"的会话（上方无未读会话可能不列），
-        结果含标题+未读。返回 {ok, sessions:[{title,unread}], raw}。"""
+        """列出会话（标题）。主窗左侧会话列表 **ground 读**。
+        实测 2026-12-30：会话列表**不在 AT-SPI 树**（0 个 list item，自定义
+        渲染）——AT-SPI 读不到；ground 39.5s 读 19 会话（标题有 OCR 微误差，
+        结构对）。返回 {ok, sessions:[{title,unread}], raw}。"""
         pid, win = self._main_pidwin()
         if not pid:
             return {'ok': False, 'reason': 'no main window'}
         self.bring_to_front(pid, win)
         time.sleep(1)
-        desc = self.vlm('describe', prompt or
-                        '左侧会话列表：列出每个会话的标题和未读消息数'
-                        '（红点数字）。只列会话列表，不含右侧聊天区。'
-                        '用中文，每行一个会话，格式"标题 (N条未读)"，'
-                        '无未读则只写标题。')
+        loc = self.vlm('ground', prompt or
+                       '左侧会话列表：每个会话的标题（只列左侧会话列表的'
+                       '标题，不含右侧聊天区，不含时间/未读数字）。返回每个'
+                       '标题元素。')
+        els = loc.get('elements', []) if isinstance(loc, dict) else []
         sessions = []
-        for line in str(desc).splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            m = re.match(r'(.+?)\s*[（(](\d+)\s*条?未读[）)]\s*$', line)
-            if m:
-                sessions.append({'title': m.group(1).strip(),
-                                 'unread': int(m.group(2))})
-            else:
-                sessions.append({'title': line, 'unread': 0})
-        return {'ok': True, 'sessions': sessions, 'raw': str(desc)}
+        for e in els:
+            text = (e.get('text') or '').strip()
+            x = e.get('x') or 0
+            if x < 300 and len(text) > 1:
+                sessions.append({'title': text, 'unread': 0,
+                                 'y': e.get('y') or 0})
+        sessions.sort(key=lambda s: s.get('y') or 0)
+        for s in sessions:
+            s.pop('y', None)
+        return {'ok': True, 'sessions': sessions, 'raw': str(loc)}
 
 
 def shm_bytes(host_exec=None):

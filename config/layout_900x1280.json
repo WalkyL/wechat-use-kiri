@@ -1,21 +1,79 @@
 {
   "resolution": "900x1280",
-  "window": { "x": 0, "y": 0, "w": 900, "h": 1280 },
+  "window": {
+    "x": 0,
+    "y": 0,
+    "w": 900,
+    "h": 1280
+  },
   "sidebar": {
     "icon_x": 14,
     "icon_size": 36,
     "icon_pitch": 48,
-    "centers_y": [121, 168, 213, 260, 307, 355, 1196, 1246],
+    "centers_y": [
+      121,
+      168,
+      213,
+      260,
+      307,
+      355,
+      1196,
+      1246
+    ],
     "templates": "templates/shared/wx_side_*.png"
   },
-  "match": { "method": "cv2.matchTemplate", "threshold": 0.90, "dedupe_radius_px": 40 },
+  "match": {
+    "method": "cv2.matchTemplate",
+    "threshold": 0.9,
+    "dedupe_radius_px": 40
+  },
   "note": "900x1280 实测: 模板通用 (score 1.0000); 顶部 y 固定 [121..355]; 底部 = H-84 / H-34; icon_x 恒 14. mp_search: 小程序面板搜索框/首个结果. jt_search: 京通内\"搜索服务、事项\"框 (564,282) / 进京证办理服务 (200,300). svc_search: 服务号搜索框 (283,68) / 结果 (301,737) / 下拉服务号行 svc_row (145,343) — 微信主窗 (svc_row 用于多结果时回车开\"搜一搜\"而非聊天窗的兜底: 点下拉中\"服务号\"区精确名行). service_menu: 服务号底部菜单按钮 (AT-SPI push button 点不动, 需坐标点击).",
-  "mp_search": { "search_box": [683, 70], "result_first": [207, 180] },
-  "jt_search": { "search_box": [564, 282], "result_first": [200, 300] },
-  "svc_search": { "search_box": [283, 68], "result_first": [301, 737], "svc_row": [145, 343] },
+  "mp_search": {
+    "search_box": [
+      683,
+      70
+    ],
+    "result_first": [
+      207,
+      180
+    ]
+  },
+  "jt_search": {
+    "search_box": [
+      564,
+      282
+    ],
+    "result_first": [
+      200,
+      300
+    ]
+  },
+  "svc_search": {
+    "search_box": [
+      160,
+      55
+    ],
+    "result_first": [
+      301,
+      737
+    ],
+    "svc_row": [
+      145,
+      337
+    ]
+  },
   "service_menu": {
-    "医院信息": [283, 1269],
-    "就医服务": [560, 1269],
-    "个人中心": [833, 1269]
+    "医院信息": [
+      283,
+      1269
+    ],
+    "就医服务": [
+      560,
+      1269
+    ],
+    "个人中心": [
+      833,
+      1269
+    ]
   }
 }
