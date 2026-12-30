@@ -888,6 +888,251 @@ class WeChat:
                     pass
         return results
 
+    # ------------------------------------------------------------ 会话 / 消息
+    def _main_pidwin(self):
+        """主窗（title=微信, app_name=wechat）pid/win。容器重建会换号，
+        每轮现找。注意：WeChatAppEx 视频号/小程序窗口 title 也可能是
+        '微信'，必须按 app_name=='wechat' 过滤。"""
+        for w in self.list_windows():
+            if (w.get('title') == '微信'
+                    and str(w.get('app_name')) == 'wechat'):
+                return w['pid'], w['window_id']
+        for w in self.list_windows():
+            if w.get('title') == '微信':
+                return w['pid'], w['window_id']
+        return None, None
+
+    def _open_chat(self, name, search_box=(120, 57), fallback=(150, 352),
+                   wait=2.5, open_wait=3.0):
+        """搜索 name -> ground 定位 name 结果 -> 点击打开聊天会话。
+        ground 返回 capture 全帧像素（900x1280），wxlib.click 会按
+        frame_scale 换算到截图帧。ground 不中 -> fallback 坐标兜底。
+        返回 (pid, win)（主窗）或 (None, None)。
+        """
+        pid, win = self._main_pidwin()
+        if not pid:
+            return None, None
+        self.bring_to_front(pid, win)
+        time.sleep(0.8)
+        self.click(pid, win, *search_box, foreground=True)
+        time.sleep(1.0)
+        self.paste(name)
+        time.sleep(wait)
+        hit = False
+        try:
+            loc = self.vlm('ground',
+                           '搜索结果列表中名称精确为"%s"的那一项（在"功能"'
+                           '分组下，绿色图标，不是"%s打开"、"%s图片转文字"等'
+                           '扩展建议，也不是视频号文章），点击打开聊天会话，'
+                           '返回中心坐标' % (name, name, name))
+            els = loc.get('elements', []) if isinstance(loc, dict) else []
+            if els:
+                e = els[0]
+                cx = e.get('x', 0) + e.get('w', 0) // 2
+                cy = e.get('y', 0) + e.get('h', 0) // 2
+                self.click(pid, win, cx, cy, foreground=True)
+                hit = True
+        except Exception:
+            pass
+        if not hit:
+            self.click(pid, win, *fallback, foreground=True)
+        time.sleep(open_wait)
+        return pid, win
+
+    def send_message(self, name, text, input_box=(450, 1220)):
+        """发送文本给联系人/群/服务号（搜索 -> 打开 -> 点输入框 -> 剪贴板
+        CJK -> Enter 发送）。实测：Enter 发送有效，点"发送"按钮无效。
+        返回 {ok, verify}。
+        """
+        pid, win = self._open_chat(name)
+        if not pid:
+            return {'ok': False, 'reason': 'no main window'}
+        self.click(pid, win, *input_box, foreground=True)
+        time.sleep(1.0)
+        self.paste(text)
+        time.sleep(1.0)
+        self.press(['Return'])
+        time.sleep(3.0)
+        verify = ''
+        try:
+            verify = self.describe(
+                '消息区最底部一条消息是否包含"%s"？输入框是否已清空？'
+                '简短回答。' % text[:20])
+        except Exception:
+            pass
+        return {'ok': True, 'verify': verify}
+
+    def read_messages(self, name, n=8, search_box=(120, 57)):
+        """打开会话 -> ground 读消息区元素（结构化，比 describe 可靠）。
+        重试最多 3 次（VLM 偶发空）。只收消息区（x>300）。
+        返回 {ok, messages: [text,...], elements: [...]}。"""
+        pid, win = self._open_chat(name, search_box)
+        if not pid:
+            return {'ok': False, 'reason': 'no main window'}
+        msgs = []
+        for attempt in range(3):
+            try:
+                loc = self.vlm('ground',
+                               '右侧聊天记录区（顶部标题下方到底部输入框上方）'
+                               '的每条消息文本。只返回消息文本元素。')
+                els = loc.get('elements', []) if isinstance(loc, dict) else []
+                msgs = [{'text': (e.get('text') or '').strip(),
+                         'x': e.get('x'), 'y': e.get('y')}
+                        for e in els
+                        if (e.get('x') or 0) > 300
+                        and len((e.get('text') or '').strip()) > 1]
+                if msgs:
+                    break
+            except Exception:
+                pass
+            time.sleep(2)
+        msgs.sort(key=lambda m: (m.get('y') or 0, m.get('x') or 0))
+        texts = [m['text'] for m in msgs]
+        return {'ok': True, 'messages': texts[-n:], 'elements': msgs}
+
+    def send_file(self, name, path, input_box=(450, 1220),
+                  file_btn=(403, 1226)):
+        """发送文件/附件（微信 Linux headless 容器）。
+        实测：微信📁(文件)按钮点击无 GTK 文件对话框——容器缺运行中的
+        xdg-desktop-portal（GTK backend 打不开 display）。先尝试点📁读
+        对话框，无则回退发送"[文件] 文件名"文本。返回 {ok, mode, note}。
+        """
+        import os as _os
+        pid, win = self._open_chat(name)
+        if not pid:
+            return {'ok': False, 'reason': 'no main window'}
+        base = _os.path.basename(str(path))
+        self.click(pid, win, *input_box, foreground=True)
+        time.sleep(1)
+        self.click(pid, win, *file_btn, foreground=True)
+        time.sleep(3)
+        dlg = None
+        for w in self.list_windows():
+            t = str(w.get('title', ''))
+            if str(w.get('app_name')) != 'wechat' and any(
+                    k in t for k in ('打开', '选择', '文件')):
+                dlg = w
+                break
+        if dlg:
+            try:
+                self.paste(str(path), pid=dlg['pid'], win=dlg['window_id'])
+                time.sleep(1)
+                self.press(['Return'], foreground=True,
+                           pid=dlg['pid'], win=dlg['window_id'])
+                time.sleep(3)
+                self.press(['Return'])
+                time.sleep(2)
+            except Exception:
+                pass
+            return {'ok': True, 'mode': 'dialog'}
+        self.click(pid, win, *input_box, foreground=True)
+        time.sleep(1)
+        self.paste('[文件] %s' % base)
+        time.sleep(1)
+        self.press(['Return'])
+        time.sleep(2)
+        return {'ok': True, 'mode': 'text-fallback',
+                'note': '微信📁无GTK文件对话框（容器缺运行中的'
+                        'xdg-desktop-portal）；已发送文件名文本',
+                'path': str(path)}
+
+    def read_article(self, title=None, prompt=None, out_path='/tmp/article.png'):
+        """读取公众号文章：收藏"链接"分类文章 → 双击打开 → VLM 读正文。
+        流程（实测）：关服务号窗（防挡）→ 主窗点"收藏" → list item
+        "链接..."（可选 title 子串匹配）双击 → 文章窗（title=微信,
+        pid≠主窗）→ bring_to_front → VLM describe 正文。
+        返回 {ok, title, text}。"""
+        pid, win = self._main_pidwin()
+        if not pid:
+            return {'ok': False, 'reason': 'no main window'}
+        for w in self.list_windows():
+            t = str(w.get('title', ''))
+            if ('服务号' in t or '普惠' in t) and w.get('pid') != pid:
+                try:
+                    self.bring_to_front(w['pid'], w['window_id'])
+                    time.sleep(.4)
+                    self.get_window_state(w['pid'], w['window_id'],
+                                          max_elements=5)
+                    self.click(w['pid'], w['window_id'], 871, 20)
+                    time.sleep(1.2)
+                except Exception:
+                    pass
+        self.bring_to_front(pid, win)
+        time.sleep(1)
+        st, els = self.atspi_tree(pid, win, max_elements=4000)
+        tok = None
+        for i, r, label, cx, cy, token, line in els:
+            if r == 'push button' and label == '收藏':
+                tok = token
+                break
+        if tok:
+            self.click(pid, win, element_token=tok,
+                       ui_tree_revision=st.get('ui_tree_revision'))
+        else:
+            self.click(pid, win, 61, 229, foreground=True)
+        time.sleep(2)
+        st, els = self.atspi_tree(pid, win, max_elements=4000)
+        tok, got_title = None, None
+        for i, r, label, cx, cy, token, line in els:
+            if r == 'list item' and label.startswith('链接'):
+                if title is None or title in label:
+                    tok = token
+                    got_title = label[2:].strip()
+                    break
+        if not tok:
+            return {'ok': False, 'reason': 'no article found in favorites'}
+        self.tool('click', {'pid': pid, 'window_id': win,
+                            'element_token': tok,
+                            'delivery_mode': 'foreground', 'count': 2})
+        time.sleep(5)
+        aw = None
+        for w in self.list_windows():
+            if w.get('title') == '微信' and w.get('pid') != pid:
+                aw = w
+                break
+        if not aw:
+            return {'ok': False, 'reason': 'article window not open',
+                    'title': got_title}
+        self.bring_to_front(aw['pid'], aw['window_id'])
+        time.sleep(1)
+        try:
+            img = self.capture()
+            if img:
+                open(out_path, 'wb').write(img)
+        except Exception:
+            pass
+        desc = self.vlm('describe', prompt or
+                        '这是微信公众平台的一篇文章。请给出：文章标题、'
+                        '作者、正文开头（前2段）。用中文，只陈述内容。')
+        return {'ok': True, 'title': got_title or title, 'text': str(desc)}
+
+    def list_sessions(self, prompt=None):
+        """列出会话（标题+未读消息数）。主窗会话列表 VLM describe 读。
+        实测：VLM 倾向读"有未读红点"的会话（上方无未读会话可能不列），
+        结果含标题+未读。返回 {ok, sessions:[{title,unread}], raw}。"""
+        pid, win = self._main_pidwin()
+        if not pid:
+            return {'ok': False, 'reason': 'no main window'}
+        self.bring_to_front(pid, win)
+        time.sleep(1)
+        desc = self.vlm('describe', prompt or
+                        '左侧会话列表：列出每个会话的标题和未读消息数'
+                        '（红点数字）。只列会话列表，不含右侧聊天区。'
+                        '用中文，每行一个会话，格式"标题 (N条未读)"，'
+                        '无未读则只写标题。')
+        sessions = []
+        for line in str(desc).splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            m = re.match(r'(.+?)\s*[（(](\d+)\s*条?未读[）)]\s*$', line)
+            if m:
+                sessions.append({'title': m.group(1).strip(),
+                                 'unread': int(m.group(2))})
+            else:
+                sessions.append({'title': line, 'unread': 0})
+        return {'ok': True, 'sessions': sessions, 'raw': str(desc)}
+
 
 def shm_bytes(host_exec=None):
     """容器 /dev/shm 字节数；host_exec 是可执行 'docker exec ... df -h /dev/shm'
