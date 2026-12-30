@@ -1174,6 +1174,23 @@ class WeChat:
                 return True
         return False
 
+    def _click_send(self, pid, win):
+        """点右下角"发送"按钮，把输入框附件区待发送文件真正发出。
+        AT-SPI 精确匹配 label=='发送'（防误配"发送表情/发送收藏"），
+        兜底坐标 (878,1260)。"""
+        try:
+            st, els = self.atspi_tree(pid, win, max_elements=2000,
+                                      query='发送')
+            for idx, r, label, cx, cy, tok, line in els:
+                if r == 'push button' and label == '发送':
+                    self.click(pid, win, element_token=tok,
+                               ui_tree_revision=st.get('ui_tree_revision'))
+                    return True
+        except Exception:
+            pass
+        self.click(pid, win, 878, 1260, foreground=True)
+        return True
+
     def send_file(self, name, path, input_box=(450, 1220),
                   file_btn=(402, 1249)):
         """发送文件/附件（微信 Linux headless 容器，真实文件）。
@@ -1237,6 +1254,12 @@ class WeChat:
         except Exception:
             pass
         if dlg_closed:
+            # 关键：GTK 对话框 Enter 只把文件放入输入框附件区（待发送），
+            # 必须再点右下角"发送"按钮才真正发出（实测 2026-12-30 用户发现
+            # 文件一直在附件区未发送）。
+            time.sleep(1)
+            self._click_send(pid, win)
+            time.sleep(4)
             return {'ok': True, 'mode': 'real-file', 'path': str(path)}
         return {'ok': True, 'mode': 'real-file-unverified',
                 'note': 'GTK对话框未确认关闭，文件可能未发送',

@@ -183,7 +183,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 |---|---|
 | `send_message(name, text)` | `_open_chat`（ground 精确匹配，防误配"文件传输助手图片转文字"）+ 剪贴板 + Enter 发送。实测发"测试-发送消息2-67890"到文件传输助手；**Enter 有效，点"发送"按钮无效**。只发文件传输助手（红线 §7）。 |
 | `read_messages(name, n)` | **AT-SPI 优先**读消息区：`role='list' label='消息'` 的 `list item`（label=文本，x>300），时间戳（HH:MM / 星期X HH:MM）过滤——实测 2026-12-30 秒级、12 条；ground 兜底（30.7s 且混入顶部"AI搜索每月白送"推荐卡）。**内容准确性已验证**（2026-12-30：9 条消息精确按序一致）。返回 `{ok, messages, elements}`。 |
-| `send_file(name, path)` | 微信 Linux 4.1.13 **真实文件发送**：📁(文件)按钮点击 → **GTK 文件对话框**（原生，不需 `xdg-desktop-portal`）→ **Ctrl+L** 聚焦路径栏 → **剪贴板粘贴容器内绝对路径**（`clipboard_write` + Ctrl+V，CJK 路径可）→ **Enter** 确认选择 → 文件发出（消息区出现"文件名+大小"文件卡片）。对话框未弹则重试 📁 点击（≤3 次），仍不弹返回 `mode='no-file-dialog'`（**不再回退文本**——实测 2026-12-30 回退 Enter 误触发"退出登录"弹窗，已废弃）。`path` 必须是**容器内真实存在的绝对路径**（644 权限），微信读容器挂载 `/config/...`。返回 `mode='real-file'`（对话框确认关闭）/ `'real-file-unverified'`（未确认关闭，文件可能未发送）。 |
+| `send_file(name, path)` | 微信 Linux 4.1.13 **真实文件发送**：📁(文件)按钮点击 → **GTK 文件对话框**（原生，不需 `xdg-desktop-portal`）→ **Ctrl+L** 聚焦路径栏 → **剪贴板粘贴容器内绝对路径**（`clipboard_write` + Ctrl+V，CJK 路径可）→ **Enter** 确认选择（文件进入**输入框附件区**待发送）→ **点右下角"发送"按钮**（AT-SPI 精确 `label=='发送'`，兜底 (878,1260)）→ 文件真正发出（消息区出现"文件名+大小+微信电脑版"文件卡片，附件区清空）。对话框未弹则重试 📁 点击（≤3 次），仍不弹返回 `mode='no-file-dialog'`（**不再回退文本**——实测 2026-12-30 回退 Enter 误触发"退出登录"弹窗，已废弃）。`path` 必须是**容器内真实存在的绝对路径**（644 权限），微信读容器挂载 `/config/...`。返回 `mode='real-file'`（已点发送）/ `'real-file-unverified'`（未确认关闭，文件可能未发送）。 |
 | `read_article(title, with_text=True)` | 收藏"链接"分类文章**双击** → 文章窗（title=微信, pid≠主窗）→ 关服务号窗（防挡）→ VLM 读正文（`with_text=False` 跳过 describe，**基线测定位**）。实测读"扔掉 PD 和 QEMU，我自己写了个开源虚拟机"（Akarin Lab）**基线 3/3**。**双击可能误触发"退出登录"对话框**（AT-SPI 检测不到）→ 必须截图确认，`scope=desktop` 点 (500,674) **取消**（禁点确定）。**服务号独立窗消息区空白**（网络加载失败），改用收藏文章。 |
 | `list_sessions()` | **ground 读**左侧会话列表（标题；**不在 AT-SPI 树**——实测 0 list item，自定义渲染）。实测 2026-12-30 19 会话 ~39s（标题有 OCR 微误差）。VLM describe 倾向读"有未读红点"会话，上方无未读可能不列。 |
 
@@ -247,10 +247,10 @@ wx.cleanup_appex(mode='kill', host_exec=host_exec)    # 崩溃恢复：直接强
 | `read_messages('文件传输助手')` | 3/3 | **AT-SPI 消息列表**（list item，x>300；时间戳过滤） | ~27s（其中 `_open_chat` ground ~25s） |
 | `read_article()` | 3/3 | 收藏"链接"双击（AT-SPI）→ 文章窗（`with_text=False` 测定位） | ~11.5s |
 | `list_sessions()` | 3/3 | **ground 读**左侧会话列表（**不在 AT-SPI 树**） | ~24-39s |
-| `send_file()` | 3/3 | 📁 → **GTK 文件对话框** → Ctrl+L 粘贴容器路径 → Enter → **真实文件卡片**（文件名+大小，2026-12-30 3/3） | ~40s |
+| `send_file()` | 3/3 | 📁 → **GTK 文件对话框** → Ctrl+L 粘贴容器路径 → Enter（入附件区）→ **点"发送"按钮** → 消息区出现**文件卡片**（文件名+大小+微信电脑版，2026-12-30 3/3） | ~40s |
 
 **要点**：
 - `read_messages`/`list_sessions` 的 ground 慢（25-39s），**AT-SPI 消息列表是秒级**；会话列表 ground 标题有 OCR 微误差。
 - `open_service` 回车会开"搜一搜"并**弄坏主窗 AT-SPI 树**（degraded 19 元素）→ 改**不回车点红头像行**。
 - `search_box` 修正为 `(160,55)`（旧 `(283,68)` 点在"+"钮上）。
-- `send_file` 真实文件：📁 → **GTK 对话框** → Ctrl+L 粘贴容器路径 → Enter（3/3 文件卡片）；对话框不弹重试 ≤3 次，仍不弹返回 `mode='no-file-dialog'`（**不回退文本**——Enter 会误触发"退出登录"弹窗，已废弃）；`_open_chat` **勿按 Escape**（同样弹"退出登录"确认框），见 §8.2。
+- `send_file` 真实文件：📁 → **GTK 对话框** → Ctrl+L 粘贴容器路径 → Enter（文件**入附件区**）→ **点"发送"按钮**（AT-SPI `label=='发送'`，兜底 (878,1260)）→ 消息区出现文件卡片（3/3，2026-12-30）；对话框不弹重试 ≤3 次，仍不弹返回 `mode='no-file-dialog'`（**不回退文本**——Enter 会误触发"退出登录"弹窗，已废弃）；`_open_chat` **勿按 Escape**（同样弹"退出登录"确认框），见 §8.2。
