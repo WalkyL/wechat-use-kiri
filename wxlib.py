@@ -778,6 +778,116 @@ class WeChat:
                 pass
         return len(self.list_windows(app='WeChatAppEx'))
 
+    # ------------------------------------------------------- 收藏链接批量
+    def fav_copy_links(self, out_path='/tmp/fav_links.json', max_rounds=20,
+                       main_title='微信', main_width=900, verbose=True):
+        """收藏"链接"分类全部文章 URL（复制链接到剪贴板）。
+        前置：主窗已停在收藏"链接"分类（本方法 End 滚到底自动遍历）。
+        流程：End滚到底（最旧）→ 逐屏 PageUp 向上；每篇：
+        get_window_state刷新 → list item element_token 双击 → 文章窗口
+        （title=微信, width=900, pid≠主窗）→ 右键tab(200,30) → 复制链接
+        (320,68) → 读剪贴板；URL 与上篇重复→重试双击(≤2次)；双击触发
+        "退出登录"对话框→scope desktop 点(500,674)取消。
+        返回 {标题: url}（每篇增量保存到 out_path）。
+        """
+        def _main():
+            for w in self.list_windows(app='wechat'):
+                if w.get('title') == main_title and w.get('width', 0) == main_width:
+                    return w
+            return None
+        def _arts(not_pid):
+            return [w for w in self.list_windows(app='wechat')
+                    if w.get('title') == main_title and w.get('pid') != not_pid
+                    and w.get('width', 0) == main_width]
+        def _close_arts(mpid):
+            for w in _arts(mpid):
+                try:
+                    self.bring_to_front(w['pid'], w['window_id']); time.sleep(.4)
+                    self.get_window_state(w['pid'], w['window_id'], max_elements=5)
+                    self.click(w['pid'], w['window_id'], 871, 20); time.sleep(1.2)
+                except Exception:
+                    pass
+        def _copy(awin):
+            pid, win = awin['pid'], awin['window_id']
+            self.bring_to_front(pid, win); time.sleep(.5)
+            self.press(['Escape'], pid=pid, win=win); time.sleep(.3)
+            self.get_window_state(pid, win, max_elements=5)
+            self.tool('right_click', {'pid': pid, 'window_id': win, 'x': 200,
+                                      'y': 30, 'delivery_mode': 'foreground'})
+            time.sleep(1.5)
+            self.get_window_state(pid, win, max_elements=5)
+            self.click(pid, win, 320, 68); time.sleep(1)
+            r = self.tool('clipboard_read', {'include_text': True})
+            return r.get('text') if isinstance(r, dict) else None
+        def _items(mpid, mwin):
+            st = self.get_window_state(mpid, mwin, max_elements=5000)
+            md = st.get('tree_markdown') or ''
+            snap = st.get('snapshot_id') or ''
+            out = []
+            for line in md.splitlines():
+                mm = re.match(r'\s*-\s*\[(\d+)\]\s+list item\s+"(链接[^"]*)"'
+                              r'\s+.*@\((\d+),(\d+)\)\s+(\d+)x(\d+)', line)
+                if mm:
+                    y = int(mm.group(4))
+                    if 40 < y < 1250 and len(mm.group(2)) > 6:
+                        out.append((mm.group(1), mm.group(2),
+                                    '%s:%s' % (snap, mm.group(1))))
+            return out
+        mw = _main()
+        if not mw:
+            return {}
+        mpid, mwin = mw['pid'], mw['window_id']
+        _close_arts(mpid)
+        self.bring_to_front(mpid, mwin); time.sleep(1)
+        self.click(mpid, mwin, 700, 600, foreground=True); time.sleep(.4)
+        self.press(['End'], pid=mpid, win=mwin, foreground=True); time.sleep(2)
+        results, prev = {}, None
+        for _rnd in range(max_rounds):
+            items = _items(mpid, mwin)
+            new = [it for it in items if it[1] not in results]
+            if not new:
+                self.bring_to_front(mpid, mwin); time.sleep(.5)
+                self.click(mpid, mwin, 700, 600, foreground=True); time.sleep(.4)
+                self.press(['PageUp'], pid=mpid, win=mwin, foreground=True); time.sleep(1.5)
+                it2 = _items(mpid, mwin)
+                if [i[1] for i in it2] == [i[1] for i in items]:
+                    break
+                continue
+            for idx, title, token in new:
+                url = None
+                for _a in range(3):
+                    st = self.get_window_state(mpid, mwin, max_elements=200)
+                    snap = st.get('snapshot_id') or ''
+                    self.tool('click', {'pid': mpid, 'window_id': mwin,
+                                        'element_token': '%s:%s' % (snap, idx),
+                                        'delivery_mode': 'foreground', 'count': 2})
+                    time.sleep(4.5)
+                    aws = _arts(mpid)
+                    if not aws:
+                        d = self.vlm('describe',
+                                     'Is there a logout 退出登录 dialog visible?')
+                        if '退出登录' in str(d):
+                            self.tool('click', {'scope': 'desktop', 'x': 500,
+                                                'y': 674,
+                                                'delivery_mode': 'foreground'})
+                            time.sleep(1.5)
+                        continue
+                    url = _copy(aws[-1])
+                    if url and url != prev:
+                        break
+                    _close_arts(mpid)
+                    self.bring_to_front(mpid, mwin); time.sleep(1)
+                if url:
+                    results[title] = url
+                    prev = url
+                _close_arts(mpid)
+                self.bring_to_front(mpid, mwin); time.sleep(1)
+                try:
+                    json.dump(results, open(out_path, 'w'), ensure_ascii=False)
+                except Exception:
+                    pass
+        return results
+
 
 def shm_bytes(host_exec=None):
     """容器 /dev/shm 字节数；host_exec 是可执行 'docker exec ... df -h /dev/shm'
