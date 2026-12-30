@@ -1147,6 +1147,13 @@ class WeChat:
             return {'ok': True, 'mode': 'dialog'}
         self.click(pid, win, *input_box, foreground=True)
         time.sleep(1)
+        # 清残留草稿（实测 2026-12-30 trial0：输入框有旧草稿"北京普惠健康保"，
+        # 未清导致回退文本被拼成"北京普惠健康保[文件] ..."）——ctrl+a 全选 +
+        # Backspace 删除，再粘贴，防拼接。
+        self.press(['ctrl', 'a'], pid=pid, win=win)
+        time.sleep(.3)
+        self.press(['Backspace'], pid=pid, win=win)
+        time.sleep(.3)
         self.paste('[文件] %s' % base)
         time.sleep(1)
         self.press(['Return'])
