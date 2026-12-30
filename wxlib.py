@@ -583,7 +583,8 @@ class WeChat:
         self.bring_to_front(pid, win)
         time.sleep(1)
         # 按分辨率读 svc_search（config/layout_<res>.json）作为回退
-        if search_box is None or result is None:
+        svc_row = None
+        if search_box is None or result is None or svc_row is None:
             try:
                 st = self.get_window_state(pid, win, include_tree=False)
                 res = '%dx%d' % (st.get('width', 0), st.get('height', 0))
@@ -591,10 +592,13 @@ class WeChat:
                 ss = cfg.get('svc_search') or {}
                 search_box = search_box or tuple(ss['search_box'])
                 result = result or tuple(ss['result_first'])
+                if svc_row is None and ss.get('svc_row'):
+                    svc_row = tuple(ss['svc_row'])
             except Exception:
                 pass
         search_box = search_box or (283, 68)
         result = result or (301, 737)
+        svc_row = svc_row or (145, 343)
         # --- 搜索（AT-SPI 无 role 优先：entry/text '搜索' 通用；坐标兜底）---
         # 点击搜索框后**分步**：ctrl+a → 剪贴板+Ctrl+V → 回车。每步独立调用，
         # **不能用 run_steps 单批**——搜索下拉是瞬态弹窗，会**抢占焦点**，
@@ -618,12 +622,27 @@ class WeChat:
             if menu:
                 self.service_menu(w['pid'], w['window_id'], menu)
             return w
-        # --- 兜底：点搜索结果（AT-SPI 无 role 优先：section/list item 通用；
-        # 坐标兜底——仅当结果**不在**主窗树（瞬态弹窗）时才会走到，且可能误点
-        # 通讯录列表，故放在 find_window 失败之后）。---
+        # --- 兜底：多结果时回车开"搜一搜"页而非服务号聊天窗（实测
+        # '北京普惠健康保'：下拉含 5 条搜索建议 + 服务号 + 小程序，回车开
+        # "北京普惠健康保 - 搜一搜"新窗，不直开聊天窗）。此时主窗搜索框已清
+        # 空、下拉已收，需**重开下拉再点"服务号"区的精确名行（svc_row）**。
+        # 注：svc_row 是"服务号"区首行屏幕坐标（900×1280 实测 (145,343)），
+        # 依赖下拉中"搜索"区结果数（下拉随结果数伸缩），仅供兜底；若 atspi
+        # 能读到下拉行（role=section 精确匹配）则优先。---
+        self.bring_to_front(pid, win)
+        time.sleep(1)
+        ok, _, _ = self.atspi_click(pid, win, ['搜索'])
+        if not ok:
+            self.click(pid, win, *search_box)
+        time.sleep(1)
+        self.press(['ctrl', 'a'], pid=pid, win=win)
+        time.sleep(0.5)
+        self.paste(name, pid=pid, win=win)
+        time.sleep(1.5)  # 等下拉异步加载
+        # 先 atspi_click（下拉是瞬态弹窗，主窗树可能无该行），坐标兜底 svc_row。
         ok, _, _ = self.atspi_click(pid, win, [name])
         if not ok:
-            self.click(pid, win, *result)
+            self.click(pid, win, *svc_row)
         time.sleep(5)
         return self._open_verify(pid, name, retries, menu=menu)
 
