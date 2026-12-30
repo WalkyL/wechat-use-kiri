@@ -216,11 +216,15 @@ class WeChat:
         return self.tool('click', args)
 
     # ------------------------------------------------------------ AT-SPI tree
-    def atspi_tree(self, pid, win, max_elements=2000):
+    def atspi_tree(self, pid, win, max_elements=2000, query=None):
         """get_window_state 树 → [(row_idx, role, label, cx, cy, token, line)].
         token = "<snapshot_id>:<row_idx>"（AT-SPI 元素句柄）。
+        query: 传给 get_window_state 的 case-insensitive 子串过滤。
         """
-        st = self.get_window_state(pid, win, max_elements=max_elements)
+        kw = {'max_elements': max_elements}
+        if query:
+            kw['query'] = query
+        st = self.get_window_state(pid, win, **kw)
         md = st.get('tree_markdown') or ''
         snap = st.get('snapshot_id') or ''
         out = []
@@ -1000,36 +1004,72 @@ class WeChat:
 
     def _open_chat(self, name, search_box=(120, 57), fallback=(150, 352),
                    wait=2.5, open_wait=3.0):
-        """搜索 name -> ground 定位 name 结果 -> 点击打开聊天会话。
-        ground 返回 capture 全帧像素（900x1280），wxlib.click 会按
-        frame_scale 换算到截图帧。ground 不中 -> fallback 坐标兜底。
-        返回 (pid, win)（主窗）或 (None, None)。
+        """打开聊天会话：ground 定位左侧聊天列表中的 name -> 点击。
+        实测 2026-12-30：搜索框 paste 不再触发搜索（残留状态），改走
+        聊天列表 ground 为主（可靠，文件传输助手为列表首项）；列表不
+        可见（滚动出屏）时兜底搜索框 + ground，再不中 fallback 坐标。
+        ground 返回 capture 全帧像素（900x1280），wxlib.click 按
+        frame_scale 换算到截图帧。返回 (pid, win) 或 (None, None)。
         """
         pid, win = self._main_pidwin()
         if not pid:
             return None, None
         self.bring_to_front(pid, win)
         time.sleep(0.8)
-        self.click(pid, win, *search_box, foreground=True)
-        time.sleep(1.0)
-        self.paste(name)
-        time.sleep(wait)
+        # 注意：不可按 Escape —— 实测 2026-12-30 微信主窗按 Escape 会弹出
+        # "退出登录"确认框（危险）。搜索框残留改用点击搜索框+ctrl+a+Backspace
+        # 清理（方式2内），聊天列表 ground 不需要 Escape。
         hit = False
-        try:
-            loc = self.vlm('ground',
-                           '搜索结果列表中名称精确为"%s"的那一项（在"功能"'
-                           '分组下，绿色图标，不是"%s打开"、"%s图片转文字"等'
-                           '扩展建议，也不是视频号文章），点击打开聊天会话，'
-                           '返回中心坐标' % (name, name, name))
-            els = loc.get('elements', []) if isinstance(loc, dict) else []
-            if els:
+        # 方式1（主）：聊天列表 ground + 点击 + 验证聊天已打开（最多3次）
+        for attempt in range(3):
+            try:
+                loc = self.vlm('ground',
+                               '左侧聊天会话列表中名称为"%s"的那一项'
+                               '（会话行：头像+名称+时间+摘要，整行可点击，'
+                               '非搜索下拉建议），点击打开该聊天，'
+                               '返回整行中心坐标' % name)
+                els = loc.get('elements', []) if isinstance(loc, dict) else []
+                if not els:
+                    break
                 e = els[0]
                 cx = e.get('x', 0) + e.get('w', 0) // 2
                 cy = e.get('y', 0) + e.get('h', 0) // 2
                 self.click(pid, win, cx, cy, foreground=True)
-                hit = True
-        except Exception:
-            pass
+                time.sleep(2)
+                if self._chat_open(pid, win, name):
+                    hit = True
+                    break
+                print('  _open_chat attempt %d: ground click missed, retry'
+                      % attempt, flush=True)
+            except Exception:
+                pass
+        # 方式2（兜底）：搜索框 + ground（会话滚动出屏时）
+        if not hit:
+            try:
+                self.click(pid, win, *search_box, foreground=True)
+                time.sleep(1.0)
+                # 清搜索框残留（防拼接）——ctrl+a 全选 + Backspace 删除
+                self.press(['ctrl', 'a'], pid=pid, win=win)
+                time.sleep(.3)
+                self.press(['Backspace'], pid=pid, win=win)
+                time.sleep(.5)
+                self.paste(name)
+                time.sleep(wait)
+                loc = self.vlm('ground',
+                               '搜索结果列表中名称精确为"%s"的那一项'
+                               '（在"功能"分组下，绿色图标，不是"%s打开"、'
+                               '"%s图片转文字"等扩展建议，也不是视频号文章），'
+                               '点击打开聊天会话，返回中心坐标'
+                               % (name, name, name))
+                els = loc.get('elements', []) if isinstance(loc, dict) else []
+                if els:
+                    e = els[0]
+                    cx = e.get('x', 0) + e.get('w', 0) // 2
+                    cy = e.get('y', 0) + e.get('h', 0) // 2
+                    self.click(pid, win, cx, cy, foreground=True)
+                    hit = self._chat_open(pid, win, name)
+            except Exception:
+                pass
         if not hit:
             self.click(pid, win, *fallback, foreground=True)
         time.sleep(open_wait)
@@ -1110,57 +1150,96 @@ class WeChat:
         texts = [m['text'] for m in msgs]
         return {'ok': True, 'messages': texts[-n:], 'elements': msgs}
 
+    def _dlg_open(self):
+        """微信文件对话框（GTK"选择文件"/"打开"）是否开着。"""
+        return self._find_dlg() is not None
+
+    def _find_dlg(self):
+        """返回文件对话框窗口（title 含"选择文件"/"打开"）或 None。"""
+        for w in self.list_windows():
+            t = str(w.get('title', ''))
+            if '选择文件' in t or '打开' in t:
+                return w
+        return None
+
+    def _chat_open(self, pid, win, name):
+        """聊天是否已打开：AT-SPI 查询 name，若出现在右面板 (cx>500，
+        聊天输入框占位/标题) 则为已打开。返回 bool。"""
+        try:
+            st, els = self.atspi_tree(pid, win, max_elements=120, query=name)
+        except Exception:
+            return False
+        for idx, r, label, cx, cy, token, line in els:
+            if label and name in label and cx is not None and cx > 500:
+                return True
+        return False
+
     def send_file(self, name, path, input_box=(450, 1220),
-                  file_btn=(403, 1226)):
-        """发送文件/附件（微信 Linux headless 容器）。
-        实测：微信📁(文件)按钮点击无 GTK 文件对话框——容器缺运行中的
-        xdg-desktop-portal（GTK backend 打不开 display）。先尝试点📁读
-        对话框，无则回退发送"[文件] 文件名"文本。返回 {ok, mode, note}。
+                  file_btn=(402, 1249)):
+        """发送文件/附件（微信 Linux headless 容器，真实文件）。
+        实测 2026-12-30：微信📁(文件)按钮 = **(402,1249)**（此前 1226 偏上
+        23px 未点中），点击弹出**原生 GTK "选择文件"对话框**（无需 portal）→
+        Ctrl+L 打开位置栏 → 粘贴 path（**微信容器内真实文件绝对路径**）→
+        Enter → 真实文件发送（消息区出现"文件名 + 大小"文件卡片）。
+        path 必须是微信容器内真实存在的文件；若📁未弹框（异常），回退发送
+        "[文件] 文件名"文本（mode='text-fallback'）。返回 {ok, mode, note}。
         """
         import os as _os
         pid, win = self._open_chat(name)
         if not pid:
             return {'ok': False, 'reason': 'no main window'}
+        # 安全护栏：聊天必须已打开，否则后续输入（Enter 发送回退文本等）
+        # 可能落到其他元素（实测误触发"退出登录"弹窗）——直接返回错误。
+        if not self._chat_open(pid, win, name):
+            return {'ok': False, 'reason': 'chat not open: %s' % name,
+                    'mode': 'chat-not-open'}
         base = _os.path.basename(str(path))
-        self.click(pid, win, *input_box, foreground=True)
-        time.sleep(1)
-        self.click(pid, win, *file_btn, foreground=True)
-        time.sleep(3)
+        # 点📁弹文件对话框；未弹则重试（最多3次）。不再用 text-fallback——
+        # 实测 2026-12-30：聊天未就绪时发送回退文本的 Enter 误触发"退出登录"
+        # 确认弹窗（危险），故直接报错由调用方处理。
         dlg = None
-        for w in self.list_windows():
-            t = str(w.get('title', ''))
-            if str(w.get('app_name')) != 'wechat' and any(
-                    k in t for k in ('打开', '选择', '文件')):
-                dlg = w
+        for attempt in range(3):
+            self.click(pid, win, *file_btn, foreground=True)
+            time.sleep(3)
+            dlg = self._find_dlg()
+            if dlg:
                 break
-        if dlg:
-            try:
-                self.paste(str(path), pid=dlg['pid'], win=dlg['window_id'])
-                time.sleep(1)
-                self.press(['Return'], foreground=True,
-                           pid=dlg['pid'], win=dlg['window_id'])
-                time.sleep(3)
-                self.press(['Return'])
-                time.sleep(2)
-            except Exception:
-                pass
-            return {'ok': True, 'mode': 'dialog'}
-        self.click(pid, win, *input_box, foreground=True)
-        time.sleep(1)
-        # 清残留草稿（实测 2026-12-30 trial0：输入框有旧草稿"北京普惠健康保"，
-        # 未清导致回退文本被拼成"北京普惠健康保[文件] ..."）——ctrl+a 全选 +
-        # Backspace 删除，再粘贴，防拼接。
-        self.press(['ctrl', 'a'], pid=pid, win=win)
-        time.sleep(.3)
-        self.press(['Backspace'], pid=pid, win=win)
-        time.sleep(.3)
-        self.paste('[文件] %s' % base)
-        time.sleep(1)
-        self.press(['Return'])
-        time.sleep(2)
-        return {'ok': True, 'mode': 'text-fallback',
-                'note': '微信📁无GTK文件对话框（容器缺运行中的'
-                        'xdg-desktop-portal）；已发送文件名文本',
+        if not dlg:
+            return {'ok': False,
+                    'reason': 'file dialog not opened after 3x 📁 click',
+                    'mode': 'no-file-dialog', 'path': str(path)}
+        dlg_closed = False
+        try:
+            self.bring_to_front(dlg['pid'], dlg['window_id'])
+            time.sleep(1)
+            self.press(['ctrl', 'l'], pid=dlg['pid'],
+                       win=dlg['window_id'])
+            time.sleep(1)
+            self.paste(str(path), pid=dlg['pid'],
+                       win=dlg['window_id'])
+            time.sleep(1)
+            self.press(['Return'], pid=dlg['pid'],
+                       win=dlg['window_id'])
+            # 轮询对话框关闭（Enter 确认选择 -> 发送）；未关再按一次
+            for _ in range(12):
+                time.sleep(.5)
+                if not self._dlg_open():
+                    dlg_closed = True
+                    break
+            if not dlg_closed:
+                self.press(['Return'], pid=dlg['pid'],
+                           win=dlg['window_id'])
+                for _ in range(10):
+                    time.sleep(.5)
+                    if not self._dlg_open():
+                        dlg_closed = True
+                        break
+        except Exception:
+            pass
+        if dlg_closed:
+            return {'ok': True, 'mode': 'real-file', 'path': str(path)}
+        return {'ok': True, 'mode': 'real-file-unverified',
+                'note': 'GTK对话框未确认关闭，文件可能未发送',
                 'path': str(path)}
 
     def read_article(self, title=None, prompt=None, out_path='/tmp/article.png',

@@ -168,7 +168,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 
 | 用途 | 复用 |
 |---|---|
-| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ **`open_service`（服务号聊天窗：搜索分步独立调用 + 点服务号红头像行 `_svc_row_by_icon`（无 VLM）+ 回车直开精确匹配兜底 + 关"搜一搜"窗重开下拉兜底2 + 底部菜单坐标点击 `service_menu`（语义槽位通用化））** / `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）/ **`_main_pidwin`**（主窗定位，`app_name=='wechat'` 过滤，防误配 WeChatAppEx 视频号窗）/ **`_open_chat`**（打开会话，ground 精确匹配）/ **`send_message`**（文本发送，CJK 剪贴板 + Enter）/ **`read_messages`**（**AT-SPI 消息列表**读，ground 兜底）/ **`send_file`**（📁 无 GTK 对话框 → 回退文本，受限见 §8.2）/ **`read_article`**（收藏文章双击 → 文章窗 → VLM 读正文；`with_text=False` 测定位）/ **`list_sessions`**（会话列表 **ground** 读，不在 AT-SPI 树）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
+| MCP 通道客户端 | 原始 HTTP/MCP 调用即可（本 skill 的通道表）；**`wxlib.py::WeChat`**（仓库 `wxlib.py`，agent 无关，token 走 `CUA_ENV_TOKEN`）封装了固化功能：`open_miniprogram` / `open_app`（= `search_and_open` 别名，AT-SPI 全流程 + popup）/ **`open_service`（服务号聊天窗：搜索分步独立调用 + 点服务号红头像行 `_svc_row_by_icon`（无 VLM）+ 回车直开精确匹配兜底 + 关"搜一搜"窗重开下拉兜底2 + 底部菜单坐标点击 `service_menu`（语义槽位通用化））** / `login_recover` / `bring_to_front` / `capture` / `describe` / `vlm` / `is_white` / `cv_locate` / `resolution` / `lock` / `click`（element_token 或 x/y + frame_scale 换算）/ `paste` / `press` / `find_window`（**AND**：title+app）/ `atspi_tree` / `atspi_click`（两遍匹配 + role）/ **`_main_pidwin`**（主窗定位，`app_name=='wechat'` 过滤，防误配 WeChatAppEx 视频号窗）/ **`_open_chat`**（打开会话：聊天列表 ground + `_chat_open` 验证重试 ≤3 次；**勿按 Escape**——实测 2026-12-30 主窗按 Escape 弹"退出登录"确认框）/ **`send_message`**（文本发送，CJK 剪贴板 + Enter）/ **`read_messages`**（**AT-SPI 消息列表**读，ground 兜底）/ **`send_file`**（📁 → GTK 文件对话框 → Ctrl+L 粘贴容器路径 → Enter 真实文件发送，见 §8.2）/ **`read_article`**（收藏文章双击 → 文章窗 → VLM 读正文；`with_text=False` 测定位）/ **`list_sessions`**（会话列表 **ground** 读，不在 AT-SPI 树）；`cua_conn.py::CUA` 是本地 workspace 助手（`D:\workspaces\rpa\cua_conn.py`，仓库未含） |
 | 坐标定位 | `cv2.matchTemplate`（v5 模板 `wx_side_*.png`，阈值 0.62）+ 几何常量；**AT-SPI 优先**（element_token），cv2/几何兜底 |
 | VLM 判页/读字段 | HTTP 桥 `:3213`（`/vlm/describe`） |
 | 模板定位端点 | `vlm-bridge.py`（`/vlm/locate`，templates + anchors） |
@@ -183,7 +183,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 |---|---|
 | `send_message(name, text)` | `_open_chat`（ground 精确匹配，防误配"文件传输助手图片转文字"）+ 剪贴板 + Enter 发送。实测发"测试-发送消息2-67890"到文件传输助手；**Enter 有效，点"发送"按钮无效**。只发文件传输助手（红线 §7）。 |
 | `read_messages(name, n)` | **AT-SPI 优先**读消息区：`role='list' label='消息'` 的 `list item`（label=文本，x>300），时间戳（HH:MM / 星期X HH:MM）过滤——实测 2026-12-30 秒级、12 条；ground 兜底（30.7s 且混入顶部"AI搜索每月白送"推荐卡）。**内容准确性已验证**（2026-12-30：9 条消息精确按序一致）。返回 `{ok, messages, elements}`。 |
-| `send_file(name, path)` | 微信 Linux 4.1.13 📁(文件)按钮点击**无 GTK 文件对话框**（容器缺运行中的 `xdg-desktop-portal`；`portal-gtk` 报 cannot open display，`portal` 报 GTK backend 连接超时）；Ctrl+V 粘贴文件/图片无效（微信不读外部 X11 uri-list）。**受限**：回退发送"[文件] 文件名"文本（`mode='text-fallback'`）——**回退前清输入框**（ctrl+a+Backspace，实测 2026-12-30 trial0 输入框有旧草稿导致回退文本被拼接，修复后 3/3 精确）。 |
+| `send_file(name, path)` | 微信 Linux 4.1.13 **真实文件发送**：📁(文件)按钮点击 → **GTK 文件对话框**（原生，不需 `xdg-desktop-portal`）→ **Ctrl+L** 聚焦路径栏 → **剪贴板粘贴容器内绝对路径**（`clipboard_write` + Ctrl+V，CJK 路径可）→ **Enter** 确认选择 → 文件发出（消息区出现"文件名+大小"文件卡片）。对话框未弹则重试 📁 点击（≤3 次），仍不弹返回 `mode='no-file-dialog'`（**不再回退文本**——实测 2026-12-30 回退 Enter 误触发"退出登录"弹窗，已废弃）。`path` 必须是**容器内真实存在的绝对路径**（644 权限），微信读容器挂载 `/config/...`。返回 `mode='real-file'`（对话框确认关闭）/ `'real-file-unverified'`（未确认关闭，文件可能未发送）。 |
 | `read_article(title, with_text=True)` | 收藏"链接"分类文章**双击** → 文章窗（title=微信, pid≠主窗）→ 关服务号窗（防挡）→ VLM 读正文（`with_text=False` 跳过 describe，**基线测定位**）。实测读"扔掉 PD 和 QEMU，我自己写了个开源虚拟机"（Akarin Lab）**基线 3/3**。**双击可能误触发"退出登录"对话框**（AT-SPI 检测不到）→ 必须截图确认，`scope=desktop` 点 (500,674) **取消**（禁点确定）。**服务号独立窗消息区空白**（网络加载失败），改用收藏文章。 |
 | `list_sessions()` | **ground 读**左侧会话列表（标题；**不在 AT-SPI 树**——实测 0 list item，自定义渲染）。实测 2026-12-30 19 会话 ~39s（标题有 OCR 微误差）。VLM describe 倾向读"有未读红点"会话，上方无未读可能不列。 |
 
@@ -247,10 +247,10 @@ wx.cleanup_appex(mode='kill', host_exec=host_exec)    # 崩溃恢复：直接强
 | `read_messages('文件传输助手')` | 3/3 | **AT-SPI 消息列表**（list item，x>300；时间戳过滤） | ~27s（其中 `_open_chat` ground ~25s） |
 | `read_article()` | 3/3 | 收藏"链接"双击（AT-SPI）→ 文章窗（`with_text=False` 测定位） | ~11.5s |
 | `list_sessions()` | 3/3 | **ground 读**左侧会话列表（**不在 AT-SPI 树**） | ~24-39s |
-| `send_file()` | 3/3 | 📁无GTK对话框 → **受限回退文本**（清输入框 + `[文件] 文件名` + Enter） | ~37s |
+| `send_file()` | 3/3 | 📁 → **GTK 文件对话框** → Ctrl+L 粘贴容器路径 → Enter → **真实文件卡片**（文件名+大小，2026-12-30 3/3） | ~40s |
 
 **要点**：
 - `read_messages`/`list_sessions` 的 ground 慢（25-39s），**AT-SPI 消息列表是秒级**；会话列表 ground 标题有 OCR 微误差。
 - `open_service` 回车会开"搜一搜"并**弄坏主窗 AT-SPI 树**（degraded 19 元素）→ 改**不回车点红头像行**。
 - `search_box` 修正为 `(160,55)`（旧 `(283,68)` 点在"+"钮上）。
-- `send_file` 受限回退（📁 无 GTK 对话框）：回退前**清输入框**（防拼接旧草稿），见 §8.2。
+- `send_file` 真实文件：📁 → **GTK 对话框** → Ctrl+L 粘贴容器路径 → Enter（3/3 文件卡片）；对话框不弹重试 ≤3 次，仍不弹返回 `mode='no-file-dialog'`（**不回退文本**——Enter 会误触发"退出登录"弹窗，已废弃）；`_open_chat` **勿按 Escape**（同样弹"退出登录"确认框），见 §8.2。
