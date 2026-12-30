@@ -182,7 +182,7 @@ whenToUse: 任务涉及操作微信（微信 PC 客户端、微信小程序、We
 | 方法 | 说明 |
 |---|---|
 | `send_message(name, text)` | `_open_chat`（ground 精确匹配，防误配"文件传输助手图片转文字"）+ 剪贴板 + Enter 发送。实测发"测试-发送消息2-67890"到文件传输助手；**Enter 有效，点"发送"按钮无效**。只发文件传输助手（红线 §7）。 |
-| `read_messages(name, n)` | **AT-SPI 优先**读消息区：`role='list' label='消息'` 的 `list item`（label=文本，x>300），时间戳（HH:MM / 星期X HH:MM）过滤——实测 2026-12-30 秒级、12 条；ground 兜底（30.7s 且混入顶部"AI搜索每月白送"推荐卡）。返回 `{ok, messages, elements}`。 |
+| `read_messages(name, n)` | **AT-SPI 优先**读消息区：`role='list' label='消息'` 的 `list item`（label=文本，x>300），时间戳（HH:MM / 星期X HH:MM）过滤——实测 2026-12-30 秒级、12 条；ground 兜底（30.7s 且混入顶部"AI搜索每月白送"推荐卡）。**内容准确性已验证**（2026-12-30：9 条消息精确按序一致）。返回 `{ok, messages, elements}`。 |
 | `send_file(name, path)` | 微信 Linux 4.1.13 📁(文件)按钮点击**无 GTK 文件对话框**（容器缺运行中的 `xdg-desktop-portal`；`portal-gtk` 报 cannot open display，`portal` 报 GTK backend 连接超时）；Ctrl+V 粘贴文件/图片无效（微信不读外部 X11 uri-list）。**受限**：回退发送"[文件] 文件名"文本（`mode='text-fallback'`）。 |
 | `read_article(title, with_text=True)` | 收藏"链接"分类文章**双击** → 文章窗（title=微信, pid≠主窗）→ 关服务号窗（防挡）→ VLM 读正文（`with_text=False` 跳过 describe，**基线测定位**）。实测读"扔掉 PD 和 QEMU，我自己写了个开源虚拟机"（Akarin Lab）**基线 3/3**。**双击可能误触发"退出登录"对话框**（AT-SPI 检测不到）→ 必须截图确认，`scope=desktop` 点 (500,674) **取消**（禁点确定）。**服务号独立窗消息区空白**（网络加载失败），改用收藏文章。 |
 | `list_sessions()` | **ground 读**左侧会话列表（标题；**不在 AT-SPI 树**——实测 0 list item，自定义渲染）。实测 2026-12-30 19 会话 ~39s（标题有 OCR 微误差）。VLM describe 倾向读"有未读红点"会话，上方无未读可能不列。 |
