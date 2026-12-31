@@ -1,0 +1,430 @@
+{
+ "screen_size": [
+  900,
+  1280
+ ],
+ "scenes": [
+  {
+   "id": "favorite_links",
+   "screenshot": "favorite_links.png",
+   "components": [
+    {
+     "name": "全部收藏",
+     "bbox": [
+      75,
+      143,
+      285,
+      165
+     ],
+     "click": [
+      150,
+      154
+     ],
+     "template": "tmpl_favorite_links__全部收藏.png"
+    },
+    {
+     "name": "最近使用",
+     "bbox": [
+      75,
+      180,
+      285,
+      202
+     ],
+     "click": [
+      150,
+      191
+     ],
+     "template": "tmpl_favorite_links__最近使用.png"
+    },
+    {
+     "name": "链接",
+     "bbox": [
+      75,
+      217,
+      285,
+      239
+     ],
+     "click": [
+      150,
+      228
+     ],
+     "template": "tmpl_favorite_links__链接.png"
+    },
+    {
+     "name": "图片与视频",
+     "bbox": [
+      75,
+      254,
+      285,
+      276
+     ],
+     "click": [
+      150,
+      265
+     ],
+     "template": "tmpl_favorite_links__图片与视频.png"
+    },
+    {
+     "name": "语音",
+     "bbox": [
+      75,
+      328,
+      285,
+      350
+     ],
+     "click": [
+      150,
+      339
+     ],
+     "template": "tmpl_favorite_links__语音.png"
+    },
+    {
+     "name": "视频号",
+     "bbox": [
+      75,
+      365,
+      285,
+      387
+     ],
+     "click": [
+      150,
+      376
+     ],
+     "template": "tmpl_favorite_links__视频号.png"
+    },
+    {
+     "name": "标签",
+     "bbox": [
+      75,
+      447,
+      285,
+      469
+     ],
+     "click": [
+      150,
+      458
+     ],
+     "template": "tmpl_favorite_links__标签.png"
+    },
+    {
+     "name": "第一个链接项",
+     "bbox": [
+      300,
+      120,
+      870,
+      300
+     ],
+     "click": [
+      550,
+      200
+     ],
+     "template": "tmpl_favorite_links__第一个链接项.png"
+    }
+   ]
+  },
+  {
+   "id": "favorite_all",
+   "screenshot": "favorite_all.png",
+   "components": [
+    {
+     "name": "全部收藏",
+     "bbox": [
+      75,
+      143,
+      285,
+      165
+     ],
+     "click": [
+      150,
+      154
+     ],
+     "template": "tmpl_favorite_all__全部收藏.png"
+    },
+    {
+     "name": "链接",
+     "bbox": [
+      75,
+      217,
+      285,
+      239
+     ],
+     "click": [
+      150,
+      228
+     ],
+     "template": "tmpl_favorite_all__链接.png"
+    },
+    {
+     "name": "第一个收藏项",
+     "bbox": [
+      300,
+      120,
+      870,
+      260
+     ],
+     "click": [
+      550,
+      190
+     ],
+     "template": "tmpl_favorite_all__第一个收藏项.png"
+    }
+   ]
+  },
+  {
+   "id": "moment",
+   "screenshot": "moment.png",
+   "components": [
+    {
+     "name": "相机按钮",
+     "bbox": [
+      10,
+      10,
+      40,
+      40
+     ],
+     "click": [
+      23,
+      23
+     ],
+     "template": "tmpl_moment__相机按钮.png"
+    },
+    {
+     "name": "刷新按钮",
+     "bbox": [
+      90,
+      10,
+      118,
+      40
+     ],
+     "click": [
+      103,
+      23
+     ],
+     "template": "tmpl_moment__刷新按钮.png"
+    },
+    {
+     "name": "关闭按钮",
+     "bbox": [
+      850,
+      10,
+      876,
+      40
+     ],
+     "click": [
+      863,
+      23
+     ],
+     "template": "tmpl_moment__关闭按钮.png"
+    },
+    {
+     "name": "帖子1标题",
+     "bbox": [
+      240,
+      370,
+      860,
+      400
+     ],
+     "click": [
+      450,
+      385
+     ],
+     "template": "tmpl_moment__帖子1标题.png"
+    },
+    {
+     "name": "帖子2作者",
+     "bbox": [
+      240,
+      960,
+      860,
+      990
+     ],
+     "click": [
+      450,
+      975
+     ],
+     "template": "tmpl_moment__帖子2作者.png"
+    }
+   ]
+  },
+  {
+   "id": "service_page",
+   "screenshot": "service_page.png",
+   "components": [
+    {
+     "name": "纷传列表项",
+     "bbox": [
+      60,
+      130,
+      510,
+      160
+     ],
+     "click": [
+      300,
+      145
+     ],
+     "template": "tmpl_service_page__纷传列表项.png"
+    },
+    {
+     "name": "得到列表项",
+     "bbox": [
+      60,
+      168,
+      510,
+      192
+     ],
+     "click": [
+      300,
+      180
+     ],
+     "template": "tmpl_service_page__得到列表项.png"
+    },
+    {
+     "name": "交通银行列表项",
+     "bbox": [
+      60,
+      210,
+      510,
+      238
+     ],
+     "click": [
+      300,
+      224
+     ],
+     "template": "tmpl_service_page__交通银行列表项.png"
+    },
+    {
+     "name": "联系客服",
+     "bbox": [
+      330,
+      1228,
+      435,
+      1252
+     ],
+     "click": [
+      380,
+      1240
+     ],
+     "template": "tmpl_service_page__联系客服.png"
+    },
+    {
+     "name": "我的圈子",
+     "bbox": [
+      445,
+      1228,
+      560,
+      1252
+     ],
+     "click": [
+      500,
+      1240
+     ],
+     "template": "tmpl_service_page__我的圈子.png"
+    },
+    {
+     "name": "下载APP",
+     "bbox": [
+      590,
+      1228,
+      710,
+      1252
+     ],
+     "click": [
+      650,
+      1240
+     ],
+     "template": "tmpl_service_page__下载APP.png"
+    },
+    {
+     "name": "详情小程序按钮",
+     "bbox": [
+      700,
+      315,
+      775,
+      338
+     ],
+     "click": [
+      735,
+      326
+     ],
+     "template": "tmpl_service_page__详情小程序按钮.png"
+    }
+   ]
+  },
+  {
+   "id": "mini_app_loading",
+   "screenshot": "mini_app_loading.png",
+   "components": [
+    {
+     "name": "小程序控件菜单",
+     "bbox": [
+      785,
+      28,
+      812,
+      54
+     ],
+     "click": [
+      798,
+      41
+     ],
+     "template": "tmpl_mini_app_loading__小程序控件菜单.png"
+    },
+    {
+     "name": "小程序控件关闭",
+     "bbox": [
+      825,
+      28,
+      852,
+      54
+     ],
+     "click": [
+      838,
+      41
+     ],
+     "template": "tmpl_mini_app_loading__小程序控件关闭.png"
+    },
+    {
+     "name": "小程序控件信息",
+     "bbox": [
+      858,
+      28,
+      885,
+      54
+     ],
+     "click": [
+      872,
+      41
+     ],
+     "template": "tmpl_mini_app_loading__小程序控件信息.png"
+    },
+    {
+     "name": "小程序logo",
+     "bbox": [
+      415,
+      195,
+      485,
+      255
+     ],
+     "click": [
+      450,
+      225
+     ],
+     "template": "tmpl_mini_app_loading__小程序logo.png"
+    },
+    {
+     "name": "小程序名称",
+     "bbox": [
+      400,
+      270,
+      500,
+      300
+     ],
+     "click": [
+      450,
+      285
+     ],
+     "template": "tmpl_mini_app_loading__小程序名称.png"
+    }
+   ]
+  }
+ ]
+}

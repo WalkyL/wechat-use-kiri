@@ -1,0 +1,4 @@
+qwen/qwen3-vl-8b: Recognize=100%  Field=100%  bbox-noTpl=27%  bbox-Tpl=33%  click-noTpl=27%  click-Tpl=27%
+qwen/qwen2.5-vl-7b: Recognize=80%  Field=80%  bbox-noTpl=27%  bbox-Tpl=40%  click-noTpl=33%  click-Tpl=33%
+microsoft_fara-7b: Recognize=80%  Field=100%  bbox-noTpl=13%  bbox-Tpl=7%  click-noTpl=40%  click-Tpl=13%
+fara1.5-9b: Recognize=80%  Field=80%  bbox-noTpl=7%  bbox-Tpl=20%  click-noTpl=0%  click-Tpl=7%

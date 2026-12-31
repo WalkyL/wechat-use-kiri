@@ -1,0 +1,67 @@
+[
+ {
+  "scene": "favorite_links",
+  "comp": "全部收藏",
+  "gt": [
+   150,
+   154
+  ],
+  "is_favorites": true,
+  "hit": true,
+  "cx": 136.0,
+  "cy": 132.0,
+  "raw": "{\"is_favorites\":true,\"x0\":86,\"y0\":116,\"x1\":186,\"y1\":148,\"cx\":136,\"cy\":132}"
+ },
+ {
+  "scene": "favorite_links",
+  "comp": "链接",
+  "gt": [
+   150,
+   228
+  ],
+  "is_favorites": true,
+  "hit": false,
+  "cx": 200.0,
+  "cy": 194.0,
+  "raw": "{\"is_favorites\":true,\"x0\":100,\"y0\":178,\"x1\":298,\"y1\":210,\"cx\":200,\"cy\":194}"
+ },
+ {
+  "scene": "favorite_links",
+  "comp": "第一个链接项",
+  "gt": [
+   550,
+   200
+  ],
+  "is_favorites": true,
+  "hit": false,
+  "cx": 436.0,
+  "cy": 101.0,
+  "raw": "{\"is_favorites\":true,\"x0\":386,\"y0\":86,\"x1\":486,\"y1\":116,\"cx\":436,\"cy\":101}"
+ },
+ {
+  "scene": "favorite_all",
+  "comp": "链接",
+  "gt": [
+   150,
+   228
+  ],
+  "is_favorites": true,
+  "hit": true,
+  "cx": 118.0,
+  "cy": 184.0,
+  "raw": "{\"is_favorites\":true,\"x0\":86,\"y0\":170,\"x1\":150,\"y1\":198,\"cx\":118,\"cy\":184}"
+ },
+ {
+  "scene": "favorite_all",
+  "comp": "第一个收藏项",
+  "gt": [
+   550,
+   190
+  ],
+  "is_favorites": true,
+  "hit": false,
+  "cx": 448.0,
+  "cy": 103.0,
+  "raw": "{\"is_favorites\":true,\"x0\":396,\"y0\":87,\"x1\":500,\"y1\":118,\"cx\":448,\"cy\":103}"
+ }
+]

@@ -1,0 +1,35 @@
+[
+ {
+  "step": 4,
+  "gt": [
+   795,
+   15
+  ],
+  "page_ok": true,
+  "hit": false,
+  "cx": 870.0,
+  "cy": 30.0,
+  "raw": "{\"is_chrome_article\":true,\"x0\":856,\"y0\":16,\"x1\":884,\"y1\":44,\"cx\":870,\"cy\":30}"
+ },
+ {
+  "step": 5,
+  "gt": [
+   555,
+   88
+  ],
+  "page_ok": true,
+  "hit": false,
+  "cx": 672.0,
+  "cy": 101.0,
+  "raw": "{\"is_menu_open\":true,\"x0\":568,\"y0\":68,\"x1\":776,\"y1\":134,\"cx\":672,\"cy\":101}"
+ },
+ {
+  "step": 6,
+  "gt": null,
+  "page_ok": true,
+  "hit": true,
+  "cx": null,
+  "cy": null,
+  "raw": "{\"is_chrome_article\":true,\"menu_closed\":true,\"toast_present\":true,\"copy_confirmed\":true}"
+ }
+]
